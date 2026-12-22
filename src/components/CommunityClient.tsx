@@ -138,7 +138,6 @@ export function CommunityClient() {
     handle: "",
     displayName: "",
     url: "",
-    followersCount: "",
   });
 
   const load = useCallback(async () => {
@@ -221,7 +220,6 @@ export function CommunityClient() {
       handle: "",
       displayName: "",
       url: "",
-      followersCount: "",
     });
     setAccountOpen(true);
   }
@@ -233,7 +231,6 @@ export function CommunityClient() {
       handle: acc.handle,
       displayName: acc.displayName,
       url: acc.url || "",
-      followersCount: String(acc.followersCount),
     });
     setAccountOpen(true);
   }
@@ -256,9 +253,6 @@ export function CommunityClient() {
     e.preventDefault();
     setSavingAccount(true);
     try {
-      const followersVal =
-        accForm.followersCount.trim() === "" ? null : Number(accForm.followersCount);
-
       if (editingAccount) {
         const res = await fetch("/api/community", {
           method: "PATCH",
@@ -270,7 +264,6 @@ export function CommunityClient() {
             handle: accForm.handle,
             displayName: accForm.displayName,
             url: accForm.url.trim() || null,
-            followersCount: followersVal ?? 0,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -279,7 +272,16 @@ export function CommunityClient() {
           return;
         }
         invalidateCached("community");
-        toast("Compte mis à jour.");
+        if (data.sync?.synced && typeof data.account?.followersCount === "number") {
+          toast(
+            `Compte mis à jour — ${data.account.followersCount.toLocaleString("fr-FR")} abonnés récupérés.`
+          );
+        } else if (data.sync?.reason) {
+          setSyncErrors((prev) => ({ ...prev, [editingAccount.id]: data.sync.reason }));
+          toast(`Compte mis à jour. ${data.sync.reason}`);
+        } else {
+          toast("Compte mis à jour.");
+        }
         setAccountOpen(false);
         setEditingAccount(null);
         await load();
@@ -295,7 +297,7 @@ export function CommunityClient() {
           handle: accForm.handle.trim() || undefined,
           displayName: accForm.displayName.trim() || undefined,
           url: accForm.url.trim() || null,
-          followersCount: followersVal,
+          followersCount: null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -309,6 +311,9 @@ export function CommunityClient() {
           `Compte ajouté — ${data.account.followersCount.toLocaleString("fr-FR")} abonnés récupérés (${data.sync.source}).`
         );
       } else if (data.sync?.reason) {
+        if (data.account?.id) {
+          setSyncErrors((prev) => ({ ...prev, [data.account.id]: data.sync.reason }));
+        }
         toast(`Compte ajouté. ${data.sync.reason}`);
       } else {
         toast("Compte réseau social ajouté !");
@@ -319,7 +324,6 @@ export function CommunityClient() {
         handle: "",
         displayName: "",
         url: "",
-        followersCount: "",
       });
       await load();
     } finally {
@@ -660,7 +664,7 @@ export function CommunityClient() {
         title={editingAccount ? "Modifier le compte social" : "Ajouter un compte social"}
         subtitle={
           editingAccount
-            ? "Mettez à jour l’URL, le nom ou le nombre d’abonnés."
+            ? "Mettez à jour l’URL, le handle ou le nom du compte."
             : "Collez simplement l’URL du profil."
         }
       >
@@ -718,19 +722,6 @@ export function CommunityClient() {
               value={accForm.displayName}
               onChange={(e) => setAccForm({ ...accForm, displayName: e.target.value })}
               placeholder="AhluuDev"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-bold mb-1">
-              Abonnés {!editingAccount && <span className="text-mute font-normal">(auto si vide)</span>}
-            </label>
-            <input
-              type="number"
-              min={0}
-              className="brut-field"
-              value={accForm.followersCount}
-              onChange={(e) => setAccForm({ ...accForm, followersCount: e.target.value })}
-              placeholder={editingAccount ? "0" : "Auto si vide"}
             />
           </div>
           <div className="flex justify-end gap-2">

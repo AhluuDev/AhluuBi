@@ -236,6 +236,11 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ account, sync });
       }
 
+      const existingBeforeEdit = await prisma.socialAccount.findUnique({ where: { id: body.id } });
+      if (!existingBeforeEdit) {
+        return NextResponse.json({ error: "Compte introuvable." }, { status: 404 });
+      }
+
       const data: Record<string, unknown> = {};
       if (body.platform !== undefined) {
         const p = platformEnum.safeParse(body.platform);
@@ -252,16 +257,19 @@ export async function PATCH(req: NextRequest) {
         if (!d) return NextResponse.json({ error: "Nom d'affichage requis." }, { status: 400 });
         data.displayName = d.slice(0, 80);
       }
+      let nextUrl = existingBeforeEdit.url;
       if (body.url !== undefined) {
         const raw = body.url ? String(body.url).trim() : "";
         if (!raw) {
           data.url = null;
+          nextUrl = null;
         } else {
           const norm = normalizeSocialUrl(raw);
           if (!norm) {
             return NextResponse.json({ error: "URL invalide (http/https requis)." }, { status: 400 });
           }
           data.url = norm;
+          nextUrl = norm;
         }
       }
       if (body.followersCount !== undefined) {
@@ -286,6 +294,14 @@ export async function PATCH(req: NextRequest) {
       }
       if (body.notes !== undefined) data.notes = String(body.notes).slice(0, 500);
 
+      let sync: SocialSyncResult | null = null;
+      if (body.followersCount === undefined && nextUrl && nextUrl !== existingBeforeEdit.url) {
+        sync = await fetchSocialAccountStats(nextUrl);
+        if (sync.synced && typeof sync.followersCount === "number") {
+          data.followersCount = sync.followersCount;
+        }
+      }
+
       const account = await prisma.socialAccount.update({
         where: { id: body.id },
         data,
@@ -294,7 +310,7 @@ export async function PATCH(req: NextRequest) {
           _count: { select: { posts: true } },
         },
       });
-      return NextResponse.json({ account });
+      return NextResponse.json({ account, sync });
     }
 
     if (body.id) {
