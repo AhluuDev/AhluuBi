@@ -1,11 +1,22 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, ExternalLink, Megaphone, Eye, Heart, Calendar } from "lucide-react";
+import {
+  Plus,
+  ExternalLink,
+  Megaphone,
+  Eye,
+  Heart,
+  Calendar,
+  RefreshCw,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { CardGridSkeleton, Modal } from "@/components/Brand";
-import { getCached, setCached } from "@/lib/clientCache";
+import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
+import { isPlatformAutoSyncSupported, parseSocialUrl } from "@/lib/socialStats";
 import { formatDateTime, POST_STATUS_LABELS, SOCIAL_PLATFORM_LABELS } from "@/lib/utils";
 
 interface SocialAccount {
@@ -69,6 +80,11 @@ export function CommunityClient() {
 
   const [postOpen, setPostOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<SocialAccount | null>(null);
+  const [accountToDelete, setAccountToDelete] = useState<SocialAccount | null>(null);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [postForm, setPostForm] = useState({
     accountId: cached?.accounts?.[0]?.id || "",
     title: "",
@@ -77,12 +93,12 @@ export function CommunityClient() {
     scheduledAt: "",
   });
   const [accForm, setAccForm] = useState({
-    platform: "INSTAGRAM",
+    platform: "GITHUB",
     handle: "",
     displayName: "",
     url: "",
-    followersCount: 0,
-    engagementRate: 0,
+    followersCount: "",
+    engagementRate: "0",
   });
 
   const load = useCallback(async () => {
@@ -124,23 +140,174 @@ export function CommunityClient() {
     }
   }
 
-  async function createAccount(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/community", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind: "account",
-        ...accForm,
-        followersCount: Number(accForm.followersCount),
-        engagementRate: Number(accForm.engagementRate),
-      }),
+  function openCreateAccount() {
+    setEditingAccount(null);
+    setAccForm({
+      platform: "GITHUB",
+      handle: "",
+      displayName: "",
+      url: "",
+      followersCount: "",
+      engagementRate: "0",
     });
-    if (res.ok) {
-      toast("Compte réseau social ajouté !");
+    setAccountOpen(true);
+  }
+
+  function openEditAccount(acc: SocialAccount) {
+    setEditingAccount(acc);
+    setAccForm({
+      platform: acc.platform,
+      handle: acc.handle,
+      displayName: acc.displayName,
+      url: acc.url || "",
+      followersCount: String(acc.followersCount),
+      engagementRate: String(acc.engagementRate),
+    });
+    setAccountOpen(true);
+  }
+
+  function handleUrlChange(nextUrl: string) {
+    const parsed = parseSocialUrl(nextUrl);
+    setAccForm((prev) => {
+      if (!parsed) return { ...prev, url: nextUrl };
+      return {
+        ...prev,
+        url: nextUrl,
+        platform: parsed.platform,
+        handle: prev.handle.trim() && editingAccount ? prev.handle : parsed.handle,
+        displayName: prev.displayName.trim() && editingAccount ? prev.displayName : parsed.displayName,
+      };
+    });
+  }
+
+  async function saveAccount(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingAccount(true);
+    try {
+      const followersVal =
+        accForm.followersCount.trim() === "" ? null : Number(accForm.followersCount);
+
+      if (editingAccount) {
+        const res = await fetch("/api/community", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "account",
+            id: editingAccount.id,
+            platform: accForm.platform,
+            handle: accForm.handle,
+            displayName: accForm.displayName,
+            url: accForm.url.trim() || null,
+            followersCount: followersVal ?? 0,
+            engagementRate: Number(accForm.engagementRate || 0),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast(data.error || "Modification impossible.", "error");
+          return;
+        }
+        invalidateCached("community");
+        toast("Compte mis à jour.");
+        setAccountOpen(false);
+        setEditingAccount(null);
+        await load();
+        return;
+      }
+
+      const res = await fetch("/api/community", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "account",
+          platform: accForm.platform,
+          handle: accForm.handle.trim() || undefined,
+          displayName: accForm.displayName.trim() || undefined,
+          url: accForm.url.trim() || null,
+          followersCount: followersVal,
+          engagementRate: Number(accForm.engagementRate || 0),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Ajout impossible.", "error");
+        return;
+      }
+      invalidateCached("community");
+      if (data.sync?.synced && typeof data.account?.followersCount === "number") {
+        toast(
+          `Compte ajouté — ${data.account.followersCount.toLocaleString("fr-FR")} abonnés récupérés (${data.sync.source}).`
+        );
+      } else if (data.sync?.reason) {
+        toast(`Compte ajouté. ${data.sync.reason}`);
+      } else {
+        toast("Compte réseau social ajouté !");
+      }
       setAccountOpen(false);
-      setAccForm({ platform: "INSTAGRAM", handle: "", displayName: "", url: "", followersCount: 0, engagementRate: 0 });
-      load();
+      setAccForm({
+        platform: "GITHUB",
+        handle: "",
+        displayName: "",
+        url: "",
+        followersCount: "",
+        engagementRate: "0",
+      });
+      await load();
+    } finally {
+      setSavingAccount(false);
+    }
+  }
+
+  async function refreshAccountFollowers(acc: SocialAccount) {
+    if (!acc.url) {
+      toast("Ajoutez d’abord une URL à ce compte.", "error");
+      return;
+    }
+    setRefreshingId(acc.id);
+    try {
+      const res = await fetch("/api/community", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "account", id: acc.id, refreshStats: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Actualisation impossible.", "error");
+        return;
+      }
+      if (data.sync?.synced && typeof data.account?.followersCount === "number") {
+        invalidateCached("community");
+        toast(
+          `${acc.displayName} actualisé : ${data.account.followersCount.toLocaleString("fr-FR")} abonnés.`
+        );
+        await load();
+      } else {
+        toast(data.sync?.reason || "Synchronisation indisponible pour ce compte.", "error");
+      }
+    } finally {
+      setRefreshingId(null);
+    }
+  }
+
+  async function confirmDeleteAccount() {
+    if (!accountToDelete) return;
+    setDeletingAccount(true);
+    try {
+      const res = await fetch(
+        `/api/community?kind=account&id=${encodeURIComponent(accountToDelete.id)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Suppression impossible.", "error");
+        return;
+      }
+      invalidateCached("community");
+      toast("Compte supprimé.");
+      setAccountToDelete(null);
+      await load();
+    } finally {
+      setDeletingAccount(false);
     }
   }
 
@@ -184,7 +351,7 @@ export function CommunityClient() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setAccountOpen(true)} className="brut-btn brut-btn-sec brut-btn-sm">
+            <button type="button" onClick={openCreateAccount} className="brut-btn brut-btn-sec brut-btn-sm">
               <Plus size={15} /> Ajouter un compte
             </button>
             <button type="button" onClick={() => setPostOpen(true)} className="brut-btn brut-btn-sm">
@@ -219,32 +386,84 @@ export function CommunityClient() {
         <section className="space-y-3">
           <h2 className="text-lg font-bold">Comptes réseaux sociaux ({accounts.length})</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {accounts.map((acc) => (
-              <div key={acc.id} className="brut-card p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="brut-tag bg-tint">{SOCIAL_PLATFORM_LABELS[acc.platform] || acc.platform}</span>
-                  {acc.url && (
-                    <a href={acc.url} target="_blank" rel="noreferrer" className="text-acc hover:underline">
-                      <ExternalLink size={15} />
-                    </a>
+            {accounts.map((acc) => {
+              const autoSync = isPlatformAutoSyncSupported(acc.platform);
+              const isRefreshing = refreshingId === acc.id;
+              return (
+                <div key={acc.id} className="brut-card p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="brut-tag bg-tint">{SOCIAL_PLATFORM_LABELS[acc.platform] || acc.platform}</span>
+                    <div className="flex items-center gap-1">
+                      {acc.url && (
+                        <button
+                          type="button"
+                          onClick={() => refreshAccountFollowers(acc)}
+                          disabled={isRefreshing}
+                          aria-label="Actualiser les abonnés"
+                          title={
+                            autoSync
+                              ? "Actualiser le nombre d’abonnés depuis l’URL"
+                              : "Tenter une actualisation (plateforme souvent protégée)"
+                          }
+                          className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-tint transition-colors disabled:opacity-50"
+                        >
+                          <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditAccount(acc)}
+                        aria-label="Modifier le compte"
+                        title="Modifier le compte"
+                        className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-yel transition-colors"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAccountToDelete(acc)}
+                        aria-label="Supprimer le compte"
+                        title="Supprimer le compte"
+                        className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi transition-colors"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                      {acc.url && (
+                        <a
+                          href={acc.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label="Ouvrir le profil"
+                          title="Ouvrir le profil"
+                          className="p-1.5 rounded-lg text-acc hover:bg-tint transition-colors"
+                        >
+                          <ExternalLink size={14} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-lg">{acc.displayName}</h3>
+                    <p className="text-xs text-mute font-semibold">{acc.handle}</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-line text-xs">
+                    <div>
+                      <p className="text-mute">Abonnés</p>
+                      <p className="font-bold text-sm">{acc.followersCount.toLocaleString("fr-FR")}</p>
+                    </div>
+                    <div>
+                      <p className="text-mute">Engagement</p>
+                      <p className="font-bold text-sm text-acc">{acc.engagementRate} %</p>
+                    </div>
+                  </div>
+                  {!autoSync && (
+                    <p className="text-[11px] text-mute">
+                      Compteur manuel (API officielle requise sur {SOCIAL_PLATFORM_LABELS[acc.platform] || acc.platform}).
+                    </p>
                   )}
                 </div>
-                <div>
-                  <h3 className="font-bold text-lg">{acc.displayName}</h3>
-                  <p className="text-xs text-mute font-semibold">{acc.handle}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-line text-xs">
-                  <div>
-                    <p className="text-mute">Abonnés</p>
-                    <p className="font-bold text-sm">{acc.followersCount.toLocaleString("fr-FR")}</p>
-                  </div>
-                  <div>
-                    <p className="text-mute">Engagement</p>
-                    <p className="font-bold text-sm text-acc">{acc.engagementRate} %</p>
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -330,12 +549,55 @@ export function CommunityClient() {
         </form>
       </Modal>
 
-      <Modal open={accountOpen} onClose={() => setAccountOpen(false)} title="Ajouter un compte social">
-        <form onSubmit={createAccount} className="space-y-4">
+      <Modal
+        open={accountOpen}
+        onClose={() => {
+          if (savingAccount) return;
+          setAccountOpen(false);
+          setEditingAccount(null);
+        }}
+        title={editingAccount ? "Modifier le compte social" : "Ajouter un compte social"}
+        subtitle={
+          editingAccount
+            ? "Mettez à jour l’URL, le nom ou le nombre d’abonnés."
+            : "Collez simplement l’URL du profil : la plateforme, le handle et les abonnés (GitHub / YouTube) sont récupérés automatiquement."
+        }
+      >
+        <form onSubmit={saveAccount} className="space-y-4">
+          <div>
+            <label className="block text-sm font-bold mb-1">URL du profil</label>
+            <input
+              type="text"
+              className="brut-field"
+              value={accForm.url}
+              onChange={(e) => handleUrlChange(e.target.value)}
+              placeholder="https://github.com/AhluuDev ou https://youtube.com/@..."
+            />
+            {(() => {
+              const detected = accForm.url.trim() ? parseSocialUrl(accForm.url) : null;
+              if (!detected) return null;
+              const auto = isPlatformAutoSyncSupported(detected.platform);
+              return (
+                <p
+                  className={`mt-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border-2 border-ink ${
+                    auto ? "bg-[#DFF8EC] text-ink" : "bg-yel text-ink"
+                  }`}
+                >
+                  {auto
+                    ? `${SOCIAL_PLATFORM_LABELS[detected.platform]} détecté (${detected.handle}) — abonnés récupérés automatiquement si le champ Abonnés reste vide.`
+                    : `${SOCIAL_PLATFORM_LABELS[detected.platform]} détecté (${detected.handle}) — cette plateforme bloque la lecture auto sans API officielle : saisissez le nombre d’abonnés manuellement.`}
+                </p>
+              );
+            })()}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-bold mb-1">Plateforme</label>
-              <select className="brut-field" value={accForm.platform} onChange={(e) => setAccForm({ ...accForm, platform: e.target.value })}>
+              <select
+                className="brut-field"
+                value={accForm.platform}
+                onChange={(e) => setAccForm({ ...accForm, platform: e.target.value })}
+              >
                 {Object.entries(SOCIAL_PLATFORM_LABELS).map(([k, v]) => (
                   <option key={k} value={k}>{v}</option>
                 ))}
@@ -343,32 +605,104 @@ export function CommunityClient() {
             </div>
             <div>
               <label className="block text-sm font-bold mb-1">Handle *</label>
-              <input required className="brut-field" value={accForm.handle} onChange={(e) => setAccForm({ ...accForm, handle: e.target.value })} placeholder="@ahluudev" />
+              <input
+                required
+                className="brut-field"
+                value={accForm.handle}
+                onChange={(e) => setAccForm({ ...accForm, handle: e.target.value })}
+                placeholder="@ahluudev"
+              />
             </div>
           </div>
           <div>
             <label className="block text-sm font-bold mb-1">Nom d’affichage *</label>
-            <input required className="brut-field" value={accForm.displayName} onChange={(e) => setAccForm({ ...accForm, displayName: e.target.value })} />
-          </div>
-          <div>
-            <label className="block text-sm font-bold mb-1">URL</label>
-            <input type="url" className="brut-field" value={accForm.url} onChange={(e) => setAccForm({ ...accForm, url: e.target.value })} />
+            <input
+              required
+              className="brut-field"
+              value={accForm.displayName}
+              onChange={(e) => setAccForm({ ...accForm, displayName: e.target.value })}
+              placeholder="AhluuDev"
+            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-bold mb-1">Abonnés</label>
-              <input type="number" className="brut-field" value={accForm.followersCount} onChange={(e) => setAccForm({ ...accForm, followersCount: Number(e.target.value) })} />
+              <label className="block text-sm font-bold mb-1">
+                Abonnés {!editingAccount && <span className="text-mute font-normal">(auto si vide)</span>}
+              </label>
+              <input
+                type="number"
+                min={0}
+                className="brut-field"
+                value={accForm.followersCount}
+                onChange={(e) => setAccForm({ ...accForm, followersCount: e.target.value })}
+                placeholder={editingAccount ? "0" : "Auto (GitHub / YouTube)"}
+              />
             </div>
             <div>
               <label className="block text-sm font-bold mb-1">Taux engagement (%)</label>
-              <input type="number" step="0.1" className="brut-field" value={accForm.engagementRate} onChange={(e) => setAccForm({ ...accForm, engagementRate: Number(e.target.value) })} />
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="0.1"
+                className="brut-field"
+                value={accForm.engagementRate}
+                onChange={(e) => setAccForm({ ...accForm, engagementRate: e.target.value })}
+              />
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setAccountOpen(false)} className="brut-btn brut-btn-sec">Annuler</button>
-            <button type="submit" className="brut-btn">Ajouter</button>
+            <button
+              type="button"
+              disabled={savingAccount}
+              onClick={() => {
+                setAccountOpen(false);
+                setEditingAccount(null);
+              }}
+              className="brut-btn brut-btn-sec"
+            >
+              Annuler
+            </button>
+            <button type="submit" disabled={savingAccount} className="brut-btn">
+              {savingAccount
+                ? "Synchronisation..."
+                : editingAccount
+                ? "Enregistrer"
+                : "Ajouter"}
+            </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={!!accountToDelete}
+        onClose={() => !deletingAccount && setAccountToDelete(null)}
+        title="Supprimer ce compte ?"
+        subtitle={
+          accountToDelete
+            ? `« ${accountToDelete.displayName} » (${accountToDelete.handle}) et ses publications liées seront supprimés définitivement.`
+            : undefined
+        }
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={deletingAccount}
+            onClick={() => setAccountToDelete(null)}
+            className="brut-btn brut-btn-sec"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={deletingAccount}
+            onClick={confirmDeleteAccount}
+            className="brut-btn brut-btn-danger"
+          >
+            <Trash2 size={15} />
+            {deletingAccount ? "Suppression..." : "Supprimer"}
+          </button>
+        </div>
       </Modal>
     </AppShell>
   );
