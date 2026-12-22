@@ -641,3 +641,17 @@ model ClientDocument {
   dueAt     DateTime?
   createdAt DateTime  @default(now())
 }
+
+// =========================================================
+// STOCKAGE PERSISTANT DES FICHIERS UPLOADÉS (Vercel / serverless)
+// =========================================================
+
+model UploadedFile {
+  id           String   @id @default(cuid())
+  storedName   String   @unique
+  originalName String
+  mimeType     String
+  size         Int
+  data         Bytes
+  createdAt    DateTime @default(now())
+}

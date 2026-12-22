@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { saveUploadedFile } from "@/lib/uploads";
+import { saveUploadedFile, UploadValidationError } from "@/lib/uploads";
 
 export async function POST(req: NextRequest) {
   const auth = await requireUser();
@@ -15,7 +15,13 @@ export async function POST(req: NextRequest) {
     const saved = await saveUploadedFile(file);
     return NextResponse.json({ file: saved }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Erreur lors de l'envoi du fichier.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (err instanceof UploadValidationError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    console.error("Upload error:", err);
+    return NextResponse.json(
+      { error: "Impossible d’enregistrer le fichier pour le moment. Réessayez ou utilisez un lien Google Drive." },
+      { status: 500 }
+    );
   }
 }

@@ -1,22 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs/promises";
-import path from "path";
 import { requireUser } from "@/lib/auth";
-import { resolveSafeUploadPath } from "@/lib/uploads";
-
-const MIME_BY_EXT: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".pdf": "application/pdf",
-  ".txt": "text/plain; charset=utf-8",
-  ".md": "text/markdown; charset=utf-8",
-  ".csv": "text/csv; charset=utf-8",
-  ".json": "application/json",
-  ".zip": "application/zip",
-};
+import { readUploadedFile } from "@/lib/uploads";
 
 export async function GET(
   _req: NextRequest,
@@ -26,24 +10,27 @@ export async function GET(
   if ("error" in auth) return auth.error;
 
   const { filename } = await context.params;
-  const filePath = resolveSafeUploadPath(filename);
-  if (!filePath) {
+  if (!filename || filename.includes("..") || filename.includes("/") || filename.includes("\\")) {
     return NextResponse.json({ error: "Nom de fichier invalide." }, { status: 400 });
   }
 
-  try {
-    const buffer = await fs.readFile(filePath);
-    const ext = path.extname(filename).toLowerCase();
-    const contentType = MIME_BY_EXT[ext] || "application/octet-stream";
-    return new NextResponse(buffer, {
-      status: 200,
-      headers: {
-        "Content-Type": contentType,
-        "Cache-Control": "private, max-age=3600",
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
-  } catch {
+  const file = await readUploadedFile(filename);
+  if (!file) {
     return NextResponse.json({ error: "Fichier introuvable." }, { status: 404 });
   }
+
+  const safeDownloadName = file.originalName.replace(/[\r\n"]/g, "_");
+  const headers: Record<string, string> = {
+    "Content-Type": file.contentType,
+    "Cache-Control": "private, max-age=86400, immutable",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (!file.inline) {
+    headers["Content-Disposition"] = `attachment; filename="${safeDownloadName}"`;
+  }
+
+  return new NextResponse(new Uint8Array(file.buffer), {
+    status: 200,
+    headers,
+  });
 }
