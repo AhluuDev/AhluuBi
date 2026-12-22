@@ -430,10 +430,6 @@ export function CommunityClient() {
               const autoSync = isPlatformAutoSyncSupported(acc.platform);
               const isRefreshing = refreshingId === acc.id;
               const tier = getAudienceTier(acc.followersCount);
-              const sharePct =
-                stats.totalFollowers > 0
-                  ? Math.round((acc.followersCount / stats.totalFollowers) * 100)
-                  : 0;
               return (
                 <div key={acc.id} className="brut-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -500,8 +496,10 @@ export function CommunityClient() {
                         </p>
                       </div>
                       <div className="text-right">
-                        <p className="text-mute">Part totale</p>
-                        <p className="font-bold text-base text-acc">{sharePct} %</p>
+                        <p className="text-mute">Publications</p>
+                        <p className="font-bold text-base text-acc">
+                          {acc._count.posts.toLocaleString("fr-FR")}
+                        </p>
                       </div>
                     </div>
                     <div className="space-y-1">
