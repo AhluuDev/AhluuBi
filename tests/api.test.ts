@@ -336,6 +336,45 @@ async function run() {
     );
     console.log("✅ 11b. Affectation & filtrage annuaire sur 2 pôles simultanés validés");
 
+    // 11c. Full admin edit of member (fullName, pseudo, email, teamIds, bio, skills, validation)
+    const badEmailEdit = await admin.req("/api/members", {
+      method: "PATCH",
+      body: JSON.stringify({ id: memberUser.id, email: "invalide@example.com" }),
+    });
+    assert(badEmailEdit.status === 400, "Modification email non-Gmail doit retourner 400");
+
+    const dupEmailEdit = await admin.req("/api/members", {
+      method: "PATCH",
+      body: JSON.stringify({ id: memberUser.id, email: adminEmail }),
+    });
+    assert(dupEmailEdit.status === 409, "Modification email déjà pris doit retourner 409");
+
+    const editedEmail = `e2e.edited.${stamp}@gmail.com`;
+    const editedPseudo = `e2e_edited_${stamp}`;
+    const rEditMember = await admin.req("/api/members", {
+      method: "PATCH",
+      body: JSON.stringify({
+        id: memberUser.id,
+        fullName: "Membre Modifié E2E",
+        pseudo: editedPseudo,
+        email: editedEmail,
+        poleIds: [poleDev!.id, poleAV!.id],
+        teamIds: [poleDev!.teams[0].id, poleAV!.teams[0].id],
+        bio: "Bio éditée par admin",
+        skills: ["Next.js", "Montage"],
+      }),
+    });
+    assert(
+      rEditMember.status === 200 &&
+        (rEditMember.json.member as { fullName: string; email: string; pseudo: string; teams: unknown[]; poles: unknown[] }).fullName === "Membre Modifié E2E" &&
+        (rEditMember.json.member as { email: string }).email === editedEmail &&
+        (rEditMember.json.member as { pseudo: string }).pseudo === editedPseudo &&
+        (rEditMember.json.member as { teams: unknown[] }).teams.length === 2 &&
+        (rEditMember.json.member as { poles: unknown[] }).poles.length === 2,
+      "Modification complète d'un utilisateur par l'admin échouée"
+    );
+    console.log("✅ 11c. Modification complète d'un utilisateur par l'admin validée");
+
     // 12. Messaging send & delete in #general
     const rChannels = await admin.req("/api/channels");
     const general = (rChannels.json.channels as { id: string; slug: string }[]).find((c) => c.slug === "general");

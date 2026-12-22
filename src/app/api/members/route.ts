@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin, requireUser, resolveUserPoles } from "@/lib/auth";
+import { hashPassword, requireAdmin, requireUser, resolveUserPoles } from "@/lib/auth";
 import { logActivity, safeErrorResponse } from "@/lib/services";
+import { gmailSchema } from "@/lib/validation";
 
 // GET: list directory members (with search, pole, team, role, transversal filters)
 export async function GET(req: NextRequest) {
@@ -108,10 +109,22 @@ const updateMemberSchema = z.object({
     .min(1, "Chaque membre doit appartenir à au moins un pôle.")
     .max(2, "Un membre peut appartenir à 2 pôles maximum.")
     .optional(),
-  teamIds: z.array(z.string()).min(1, "Chaque membre doit appartenir à au moins une équipe.").optional(),
+  teamIds: z.array(z.string().min(1)).min(1, "Chaque membre doit appartenir à au moins une équipe.").optional(),
   isCommunityManager: z.boolean().optional(),
   isClientManager: z.boolean().optional(),
-  fullName: z.string().min(2).optional(),
+  fullName: z.string().trim().min(2, "Nom complet requis (2 caractères min).").max(80).optional(),
+  pseudo: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(2, "Le pseudo doit contenir au moins 2 caractères.")
+    .max(30)
+    .regex(/^[a-zA-Z0-9_.-]+$/, "Pseudo invalide (lettres, chiffres, _, ., - uniquement).")
+    .optional(),
+  email: gmailSchema.optional(),
+  bio: z.string().max(500).optional(),
+  skills: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  newPassword: z.string().min(8, "Le mot de passe doit contenir au moins 8 caractères.").optional(),
 });
 
 // PATCH: Admin updates a member's roles, poles (1 or 2), permanent teams, transversal flags, or suspends/reactivates
@@ -152,6 +165,43 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    // Check uniqueness for email / pseudo updates
+    if (parsed.data.email && parsed.data.email !== target.email) {
+      const emailTaken = await prisma.user.findUnique({ where: { email: parsed.data.email } });
+      if (emailTaken) {
+        return NextResponse.json(
+          { error: "Cette adresse Gmail est déjà utilisée par un autre membre." },
+          { status: 409 }
+        );
+      }
+    }
+    if (parsed.data.pseudo && parsed.data.pseudo !== target.pseudo) {
+      const pseudoTaken = await prisma.user.findUnique({ where: { pseudo: parsed.data.pseudo } });
+      if (pseudoTaken) {
+        return NextResponse.json(
+          { error: "Ce pseudo est déjà utilisé par un autre membre." },
+          { status: 409 }
+        );
+      }
+    }
+
+    // Resolve requested teams
+    let nextTeamIds: string[] | undefined = undefined;
+    if (parsed.data.teamIds !== undefined) {
+      nextTeamIds = Array.from(new Set(parsed.data.teamIds));
+      const validTeams = await prisma.team.findMany({
+        where: { id: { in: nextTeamIds } },
+        select: { id: true },
+      });
+      if (validTeams.length !== nextTeamIds.length) {
+        return NextResponse.json({ error: "Une ou plusieurs équipes sont introuvables." }, { status: 400 });
+      }
+    }
+
+    const newPasswordHash = parsed.data.newPassword
+      ? await hashPassword(parsed.data.newPassword)
+      : undefined;
+
     // Resolve requested poles (accepts multi-pole poleIds or legacy single poleId)
     let nextPoleIds: string[] | undefined = undefined;
     if (parsed.data.poleIds !== undefined) {
@@ -177,14 +227,14 @@ export async function PATCH(req: NextRequest) {
         }
       }
 
-      if (parsed.data.teamIds) {
+      if (nextTeamIds !== undefined) {
         await tx.userTeam.deleteMany({ where: { userId: target.id } });
         await tx.userTeam.createMany({
-          data: parsed.data.teamIds.map((teamId) => ({ userId: target.id, teamId })),
+          data: nextTeamIds.map((teamId) => ({ userId: target.id, teamId })),
         });
       }
 
-      if (parsed.data.status === "SUSPENDU") {
+      if (parsed.data.status === "SUSPENDU" || (newPasswordHash && target.id !== auth.user.id)) {
         await tx.session.deleteMany({ where: { userId: target.id } });
       }
 
@@ -200,13 +250,20 @@ export async function PATCH(req: NextRequest) {
           ...(parsed.data.isClientManager !== undefined
             ? { isClientManager: parsed.data.isClientManager }
             : {}),
-          ...(parsed.data.fullName !== undefined ? { fullName: parsed.data.fullName.trim() } : {}),
+          ...(parsed.data.fullName !== undefined ? { fullName: parsed.data.fullName } : {}),
+          ...(parsed.data.pseudo !== undefined ? { pseudo: parsed.data.pseudo } : {}),
+          ...(parsed.data.email !== undefined ? { email: parsed.data.email } : {}),
+          ...(parsed.data.bio !== undefined ? { bio: parsed.data.bio.trim() } : {}),
+          ...(parsed.data.skills !== undefined ? { skills: JSON.stringify(parsed.data.skills) } : {}),
+          ...(newPasswordHash ? { passwordHash: newPasswordHash } : {}),
         },
         select: {
           id: true,
           email: true,
           fullName: true,
           pseudo: true,
+          bio: true,
+          skills: true,
           role: true,
           status: true,
           isCommunityManager: true,
@@ -225,18 +282,25 @@ export async function PATCH(req: NextRequest) {
     });
 
     const poles = resolveUserPoles(updated.pole, updated.poles);
+    let skills: string[] = [];
+    try {
+      skills = JSON.parse(updated.skills || "[]");
+    } catch {
+      skills = [];
+    }
 
     await logActivity({
       userId: auth.user.id,
       action: parsed.data.status === "SUSPENDU" ? "SUSPEND_MEMBER" : "UPDATE_MEMBER",
       entityType: "USER",
       entityId: target.id,
-      details: `Mise à jour du membre ${target.fullName}`,
+      details: `Mise à jour du membre ${updated.fullName}${newPasswordHash ? " (mot de passe réinitialisé)" : ""}`,
     });
 
     return NextResponse.json({
       member: {
         ...updated,
+        skills,
         poleId: poles[0]?.id ?? updated.poleId,
         pole: poles[0] ?? updated.pole,
         poles,

@@ -12,6 +12,7 @@ import {
   Trash2,
   Send,
   AlertTriangle,
+  Pencil,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
@@ -23,6 +24,8 @@ interface AdminMember {
   email: string;
   fullName: string;
   pseudo: string;
+  bio?: string;
+  skills?: string[];
   avatarColor: string;
   role: string;
   status: string;
@@ -75,7 +78,7 @@ interface InviteResult {
 }
 
 export default function AdminPage() {
-  const { user, toast } = useAuth();
+  const { user, refreshUser, toast } = useAuth();
   const [members, setMembers] = useState<AdminMember[]>([]);
   const [invitations, setInvitations] = useState<InvitationRow[]>([]);
   const [smtpConfigured, setSmtpConfigured] = useState(false);
@@ -99,6 +102,105 @@ export default function AdminPage() {
     isCommunityManager: false,
     isClientManager: false,
   });
+
+  const [editingMember, setEditingMember] = useState<AdminMember | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editForm, setEditForm] = useState({
+    fullName: "",
+    pseudo: "",
+    email: "",
+    role: "MEMBRE",
+    poleIds: [] as string[],
+    teamIds: [] as string[],
+    isCommunityManager: false,
+    isClientManager: false,
+    bio: "",
+    skillsText: "",
+    newPassword: "",
+  });
+
+  function openEditMember(m: AdminMember) {
+    const memberPoleIds =
+      m.poles && m.poles.length > 0 ? m.poles.map((p) => p.id) : m.pole ? [m.pole.id] : [];
+    setEditingMember(m);
+    setEditForm({
+      fullName: m.fullName,
+      pseudo: m.pseudo,
+      email: m.email,
+      role: m.role,
+      poleIds: memberPoleIds,
+      teamIds: m.teams.map((t) => t.id),
+      isCommunityManager: m.isCommunityManager,
+      isClientManager: m.isClientManager,
+      bio: m.bio || "",
+      skillsText: (m.skills || []).join(", "),
+      newPassword: "",
+    });
+  }
+
+  async function saveEditMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingMember) return;
+    const email = editForm.email.trim().toLowerCase();
+    if (!email.endsWith("@gmail.com")) {
+      toast("Seules les adresses @gmail.com sont autorisées.", "error");
+      return;
+    }
+    if (editForm.poleIds.length === 0) {
+      toast("Sélectionnez au moins un pôle.", "error");
+      return;
+    }
+    if (editForm.teamIds.length === 0) {
+      toast("Sélectionnez au moins une équipe permanente.", "error");
+      return;
+    }
+    if (editForm.newPassword && editForm.newPassword.length < 8) {
+      toast("Le nouveau mot de passe doit contenir au moins 8 caractères.", "error");
+      return;
+    }
+
+    setEditSaving(true);
+    try {
+      const skills = editForm.skillsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const payload: Record<string, unknown> = {
+        id: editingMember.id,
+        fullName: editForm.fullName.trim(),
+        pseudo: editForm.pseudo.trim().toLowerCase(),
+        email,
+        role: editForm.role,
+        poleIds: editForm.poleIds,
+        teamIds: editForm.teamIds,
+        isCommunityManager: editForm.isCommunityManager,
+        isClientManager: editForm.isClientManager,
+        bio: editForm.bio,
+        skills,
+      };
+      if (editForm.newPassword) {
+        payload.newPassword = editForm.newPassword;
+      }
+
+      const res = await fetch("/api/members", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast(data.error || "Impossible de modifier le membre.", "error");
+        return;
+      }
+      toast(`Membre ${data.member.fullName} mis à jour !`);
+      const editedSelf = editingMember.id === user?.id;
+      setEditingMember(null);
+      await load();
+      if (editedSelf) await refreshUser();
+    } finally {
+      setEditSaving(false);
+    }
+  }
 
   const load = useCallback(async () => {
     const [mRes, pRes, sRes, iRes] = await Promise.all([
@@ -357,7 +459,7 @@ export default function AdminPage() {
                   <th className="py-2.5 px-3">Pôle / Équipes</th>
                   <th className="py-2.5 px-3">Rôle global</th>
                   <th className="py-2.5 px-3">Espaces réservés</th>
-                  <th className="py-2.5 pl-3 text-right">Statut</th>
+                  <th className="py-2.5 pl-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -460,23 +562,32 @@ export default function AdminPage() {
                       </div>
                     </td>
                     <td className="py-3 pl-3 text-right">
-                      {m.status === "ACTIF" ? (
+                      <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                         <button
                           type="button"
-                          onClick={() => updateMember(m.id, { status: "SUSPENDU" }, "Membre suspendu (historique conservé).")}
-                          className="inline-flex items-center gap-1 text-xs font-bold text-hi border-2 border-ink rounded-lg px-2.5 py-1 bg-white hover:bg-[#FFD6E5]"
+                          onClick={() => openEditMember(m)}
+                          className="inline-flex items-center gap-1 text-xs font-bold border-2 border-ink rounded-lg px-2.5 py-1 bg-white hover:bg-tint"
                         >
-                          <Ban size={13} /> Suspendre
+                          <Pencil size={12} /> Modifier
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => updateMember(m.id, { status: "ACTIF" }, "Membre réactivé.")}
-                          className="inline-flex items-center gap-1 text-xs font-bold border-2 border-ink rounded-lg px-2.5 py-1 bg-yel"
-                        >
-                          <RefreshCcw size={13} /> Réactiver
-                        </button>
-                      )}
+                        {m.status === "ACTIF" ? (
+                          <button
+                            type="button"
+                            onClick={() => updateMember(m.id, { status: "SUSPENDU" }, "Membre suspendu (historique conservé).")}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-hi border-2 border-ink rounded-lg px-2.5 py-1 bg-white hover:bg-[#FFD6E5]"
+                          >
+                            <Ban size={13} /> Suspendre
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => updateMember(m.id, { status: "ACTIF" }, "Membre réactivé.")}
+                            className="inline-flex items-center gap-1 text-xs font-bold border-2 border-ink rounded-lg px-2.5 py-1 bg-yel"
+                          >
+                            <RefreshCcw size={13} /> Réactiver
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -786,6 +897,197 @@ export default function AdminPage() {
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Edit Member Modal */}
+      <Modal
+        open={Boolean(editingMember)}
+        onClose={() => setEditingMember(null)}
+        title={editingMember ? `Modifier ${editingMember.fullName}` : "Modifier un membre"}
+        subtitle="Modifiez les informations, pôles, équipes, rôle et accès du membre."
+      >
+        <form onSubmit={saveEditMember} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-bold mb-1">Nom complet *</label>
+              <input
+                required
+                className="brut-field"
+                value={editForm.fullName}
+                onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-bold mb-1">Pseudo (@) *</label>
+              <input
+                required
+                className="brut-field"
+                value={editForm.pseudo}
+                onChange={(e) => setEditForm({ ...editForm, pseudo: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-bold mb-1">Adresse Gmail *</label>
+              <input
+                required
+                type="email"
+                className="brut-field"
+                value={editForm.email}
+                onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                placeholder="prenom@gmail.com"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-bold mb-1">Rôle global</label>
+              <select
+                className="brut-field"
+                value={editForm.role}
+                onChange={(e) => setEditForm({ ...editForm, role: e.target.value })}
+              >
+                <option value="MEMBRE">Membre</option>
+                <option value="COORDINATEUR">Coordinateur</option>
+                <option value="ADMIN">Administrateur</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1.5">Pôle(s) * (1 ou 2)</label>
+            <div className="flex flex-wrap gap-2">
+              {poles.map((p) => {
+                const selected = editForm.poleIds.includes(p.id);
+                const isDev = p.slug === "dev";
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setEditForm((f) => ({
+                        ...f,
+                        poleIds: selected
+                          ? f.poleIds.filter((id) => id !== p.id)
+                          : [...f.poleIds, p.id],
+                      }))
+                    }
+                    className={`px-3 py-1.5 rounded-full border-2 border-ink text-xs font-bold ${
+                      selected
+                        ? isDev
+                          ? "bg-dev-soft shadow-brut-sm"
+                          : "bg-av-soft shadow-brut-sm"
+                        : "bg-white text-mute hover:bg-tint"
+                    }`}
+                  >
+                    Pôle {p.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1.5">Équipe(s) permanente(s) *</label>
+            <div className="flex flex-wrap gap-2">
+              {allTeams.map((t) => {
+                const selected = editForm.teamIds.includes(t.id);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setEditForm((f) => ({
+                        ...f,
+                        teamIds: selected
+                          ? f.teamIds.filter((id) => id !== t.id)
+                          : [...f.teamIds, t.id],
+                      }))
+                    }
+                    className={`px-3 py-1.5 rounded-full border-2 border-ink text-xs font-bold ${
+                      selected ? "bg-yel shadow-brut-sm" : "bg-white hover:bg-tint"
+                    }`}
+                  >
+                    {t.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4 text-sm font-semibold">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editForm.isCommunityManager}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, isCommunityManager: e.target.checked })
+                }
+              />
+              Community Manager
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editForm.isClientManager}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, isClientManager: e.target.checked })
+                }
+              />
+              Chargé des clients
+            </label>
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1">Bio</label>
+            <textarea
+              rows={2}
+              className="brut-field !py-2"
+              value={editForm.bio}
+              onChange={(e) => setEditForm({ ...editForm, bio: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1">Compétences (séparées par des virgules)</label>
+            <input
+              className="brut-field"
+              value={editForm.skillsText}
+              onChange={(e) => setEditForm({ ...editForm, skillsText: e.target.value })}
+              placeholder="React, TypeScript, Montage vidéo..."
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1">
+              Nouveau mot de passe (optionnel, min 8 car.)
+            </label>
+            <input
+              type="password"
+              minLength={8}
+              className="brut-field"
+              value={editForm.newPassword}
+              onChange={(e) => setEditForm({ ...editForm, newPassword: e.target.value })}
+              placeholder="Laisser vide pour conserver l’actuel"
+              autoComplete="new-password"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingMember(null)}
+              className="brut-btn brut-btn-sec"
+            >
+              Annuler
+            </button>
+            <button type="submit" disabled={editSaving} className="brut-btn">
+              {editSaving ? "Enregistrement..." : "Enregistrer"}
+            </button>
+          </div>
+        </form>
       </Modal>
     </AppShell>
   );
