@@ -23,7 +23,15 @@ interface HackMember {
   userId: string;
   eventRole: string;
   status: string;
-  user: { id: string; fullName: string; pseudo: string; avatarColor: string; skills: string[]; pole: { name: string } | null };
+  user: {
+    id: string;
+    fullName: string;
+    pseudo: string;
+    avatarColor: string;
+    skills: string[];
+    pole: { name: string } | null;
+    poles?: { id: string; name: string }[];
+  };
 }
 
 interface HackTeam {
@@ -63,7 +71,7 @@ export default function HackathonDetailPage() {
   const router = useRouter();
   const { user, toast } = useAuth();
   const [hackathon, setHackathon] = useState<HackathonDetail | null>(null);
-  const [freeMembers, setFreeMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string; skills: string[]; pole: { name: string } | null }[]>([]);
+  const [freeMembers, setFreeMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string; skills: string[]; pole: { name: string } | null; poles?: { id: string; name: string }[] }[]>([]);
   const [loading, setLoading] = useState(true);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [teamName, setTeamName] = useState("");
@@ -360,7 +368,11 @@ export default function HackathonDetailPage() {
                 <Avatar name={m.fullName} color={m.avatarColor} size={32} />
                 <div className="min-w-0">
                   <p className="font-bold text-sm truncate">{m.fullName}</p>
-                  <p className="text-[11px] text-mute">{m.pole?.name || "—"}</p>
+                  <p className="text-[11px] text-mute">
+                    {m.poles && m.poles.length > 0
+                      ? m.poles.map((p) => p.name).join(" · ")
+                      : m.pole?.name || "—"}
+                  </p>
                   <p className="text-[11px] text-mute truncate mt-0.5">
                     {m.skills.slice(0, 3).join(", ")}
                   </p>

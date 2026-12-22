@@ -8,23 +8,29 @@ import {
   hashToken,
   requireAdmin,
   serializeUser,
+  USER_RELATIONS_INCLUDE,
 } from "@/lib/auth";
 import { isSmtpConfigured, sendInvitationEmail } from "@/lib/mailer";
 import { logActivity, safeErrorResponse } from "@/lib/services";
-import { AVATAR_COLORS, ROLE_LABELS, slugify } from "@/lib/utils";
+import { AVATAR_COLORS, ROLE_LABELS, safeJsonParse, slugify } from "@/lib/utils";
 import { gmailSchema } from "@/lib/validation";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-const createInviteSchema = z.object({
-  email: gmailSchema,
-  fullName: z.string().trim().min(2, "Nom complet requis."),
-  role: z.enum(["ADMIN", "COORDINATEUR", "MEMBRE"]).default("MEMBRE"),
-  poleId: z.string().min(1, "Pôle obligatoire."),
-  teamIds: z.array(z.string()).min(1, "Sélectionnez au moins une équipe permanente."),
-  isCommunityManager: z.boolean().default(false),
-  isClientManager: z.boolean().default(false),
-});
+const createInviteSchema = z
+  .object({
+    email: gmailSchema,
+    fullName: z.string().trim().min(2, "Nom complet requis."),
+    role: z.enum(["ADMIN", "COORDINATEUR", "MEMBRE"]).default("MEMBRE"),
+    poleId: z.string().optional(),
+    poleIds: z.array(z.string().min(1)).max(2, "Un membre peut appartenir à 2 pôles maximum.").optional(),
+    teamIds: z.array(z.string()).min(1, "Sélectionnez au moins une équipe permanente."),
+    isCommunityManager: z.boolean().default(false),
+    isClientManager: z.boolean().default(false),
+  })
+  .refine((data) => (data.poleIds && data.poleIds.length > 0) || Boolean(data.poleId), {
+    message: "Sélectionnez au moins un pôle.",
+  });
 
 const resendInviteSchema = z.object({
   id: z.string().min(1, "Identifiant d'invitation requis."),
@@ -47,28 +53,43 @@ function getBaseUrl(req: NextRequest): string {
   return (process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, "");
 }
 
+function getInvitePoleIds(invite: { poleId: string | null; poleIds?: string | null }): string[] {
+  const parsed = safeJsonParse<string[]>(invite.poleIds, []);
+  const ids = Array.from(new Set(parsed.filter(Boolean)));
+  if (ids.length === 0 && invite.poleId) return [invite.poleId];
+  return ids;
+}
+
 // GET: admin lists all invitations (+ SMTP status), OR public checks single token via ?token=...
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get("token");
   if (token) {
     const invite = await prisma.invitation.findUnique({
       where: { token: hashToken(token) },
-      include: { pole: { select: { id: true, name: true, color: true, softBg: true } } },
+      include: { pole: { select: { id: true, name: true, slug: true, color: true, softBg: true } } },
     });
     if (!invite || invite.acceptedAt || invite.expiresAt < new Date()) {
       return NextResponse.json({ error: "Invitation invalide ou expirée." }, { status: 404 });
     }
-    const teamIds: string[] = JSON.parse(invite.teamIds || "[]");
-    const teams = await prisma.team.findMany({
-      where: { id: { in: teamIds } },
-      select: { id: true, name: true },
-    });
+    const poleIds = getInvitePoleIds(invite);
+    const teamIds: string[] = safeJsonParse<string[]>(invite.teamIds, []);
+    const [poles, teams] = await Promise.all([
+      prisma.pole.findMany({
+        where: { id: { in: poleIds } },
+        select: { id: true, name: true, slug: true, color: true, softBg: true },
+      }),
+      prisma.team.findMany({
+        where: { id: { in: teamIds } },
+        select: { id: true, name: true },
+      }),
+    ]);
     return NextResponse.json({
       invitation: {
         email: invite.email,
         fullName: invite.fullName,
         role: invite.role,
-        pole: invite.pole,
+        pole: poles[0] ?? invite.pole,
+        poles: poles.length > 0 ? poles : invite.pole ? [invite.pole] : [],
         teams,
         isCommunityManager: invite.isCommunityManager,
         isClientManager: invite.isClientManager,
@@ -80,20 +101,37 @@ export async function GET(req: NextRequest) {
   const auth = await requireAdmin();
   if ("error" in auth) return auth.error;
 
-  const invitations = await prisma.invitation.findMany({
-    include: {
-      pole: { select: { id: true, name: true, slug: true } },
-      invitedBy: { select: { id: true, fullName: true } },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  const [invitations, allPoles] = await Promise.all([
+    prisma.invitation.findMany({
+      include: {
+        pole: { select: { id: true, name: true, slug: true, color: true, softBg: true } },
+        invitedBy: { select: { id: true, fullName: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.pole.findMany({
+      select: { id: true, name: true, slug: true, color: true, softBg: true },
+    }),
+  ]);
+  const poleById = new Map(allPoles.map((p) => [p.id, p]));
+
   return NextResponse.json({
-    invitations,
+    invitations: invitations.map((inv) => {
+      const poleIds = getInvitePoleIds(inv);
+      const poles = poleIds
+        .map((pid) => poleById.get(pid))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p));
+      return {
+        ...inv,
+        poleIds,
+        poles: poles.length > 0 ? poles : inv.pole ? [inv.pole] : [],
+      };
+    }),
     smtpConfigured: isSmtpConfigured(),
   });
 }
 
-// POST: admin creates a single-use invitation link (Gmail only) and sends email if SMTP is configured
+// POST: admin creates a single-use invitation link (Gmail only, 1 or 2 poles) and sends email if SMTP is configured
 export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if ("error" in auth) return auth.error;
@@ -114,17 +152,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Un compte avec cette adresse Gmail existe déjà." }, { status: 409 });
     }
 
-    const [pole, teams] = await Promise.all([
-      prisma.pole.findUnique({ where: { id: parsed.data.poleId }, select: { id: true, name: true } }),
+    const requestedPoleIds = Array.from(
+      new Set(
+        parsed.data.poleIds && parsed.data.poleIds.length > 0
+          ? parsed.data.poleIds
+          : parsed.data.poleId
+          ? [parsed.data.poleId]
+          : []
+      )
+    );
+
+    const [poles, teams] = await Promise.all([
+      prisma.pole.findMany({
+        where: { id: { in: requestedPoleIds } },
+        select: { id: true, name: true, slug: true, color: true, softBg: true },
+      }),
       prisma.team.findMany({ where: { id: { in: parsed.data.teamIds } }, select: { id: true, name: true } }),
     ]);
-    if (!pole) {
+    if (poles.length === 0) {
       return NextResponse.json({ error: "Pôle introuvable." }, { status: 400 });
     }
     if (teams.length === 0) {
       return NextResponse.json({ error: "Aucune équipe permanente valide sélectionnée." }, { status: 400 });
     }
 
+    const orderedPoleIds = poles.map((p) => p.id);
     const rawToken = generateSecureToken(24);
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
 
@@ -137,7 +189,8 @@ export async function POST(req: NextRequest) {
           token: hashToken(rawToken),
           fullName: parsed.data.fullName,
           role: parsed.data.role,
-          poleId: pole.id,
+          poleId: orderedPoleIds[0],
+          poleIds: JSON.stringify(orderedPoleIds),
           teamIds: JSON.stringify(teams.map((t) => t.id)),
           isCommunityManager: parsed.data.isCommunityManager,
           isClientManager: parsed.data.isClientManager,
@@ -145,7 +198,7 @@ export async function POST(req: NextRequest) {
           expiresAt,
         },
         include: {
-          pole: { select: { id: true, name: true, slug: true } },
+          pole: { select: { id: true, name: true, slug: true, color: true, softBg: true } },
           invitedBy: { select: { id: true, fullName: true } },
         },
       });
@@ -157,7 +210,7 @@ export async function POST(req: NextRequest) {
       fullName: parsed.data.fullName,
       inviteUrl,
       roleLabel: ROLE_LABELS[parsed.data.role] || parsed.data.role,
-      poleName: pole.name,
+      poleName: poles.map((p) => p.name).join(" & "),
       teamNames: teams.map((t) => t.name),
       invitedByName: auth.user.fullName,
       expiresAt,
@@ -175,7 +228,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(
       {
-        invitation: invite,
+        invitation: { ...invite, poleIds: orderedPoleIds, poles },
         inviteUrl,
         emailSent: emailResult.sent,
         emailProvider: emailResult.provider,
@@ -206,7 +259,7 @@ export async function PATCH(req: NextRequest) {
 
     const existing = await prisma.invitation.findUnique({
       where: { id: parsed.data.id },
-      include: { pole: { select: { id: true, name: true, slug: true } } },
+      include: { pole: { select: { id: true, name: true, slug: true, color: true, softBg: true } } },
     });
     if (!existing) {
       return NextResponse.json({ error: "Invitation introuvable." }, { status: 404 });
@@ -225,16 +278,23 @@ export async function PATCH(req: NextRequest) {
         expiresAt,
       },
       include: {
-        pole: { select: { id: true, name: true, slug: true } },
+        pole: { select: { id: true, name: true, slug: true, color: true, softBg: true } },
         invitedBy: { select: { id: true, fullName: true } },
       },
     });
 
-    const teamIds: string[] = JSON.parse(existing.teamIds || "[]");
-    const teams = await prisma.team.findMany({
-      where: { id: { in: teamIds } },
-      select: { name: true },
-    });
+    const poleIds = getInvitePoleIds(existing);
+    const teamIds: string[] = safeJsonParse<string[]>(existing.teamIds, []);
+    const [poles, teams] = await Promise.all([
+      prisma.pole.findMany({
+        where: { id: { in: poleIds } },
+        select: { id: true, name: true, slug: true, color: true, softBg: true },
+      }),
+      prisma.team.findMany({
+        where: { id: { in: teamIds } },
+        select: { name: true },
+      }),
+    ]);
 
     const inviteUrl = `${getBaseUrl(req)}/invite/${rawToken}`;
     const emailResult = await sendInvitationEmail({
@@ -242,7 +302,8 @@ export async function PATCH(req: NextRequest) {
       fullName: existing.fullName,
       inviteUrl,
       roleLabel: ROLE_LABELS[existing.role] || existing.role,
-      poleName: existing.pole?.name,
+      poleName:
+        poles.length > 0 ? poles.map((p) => p.name).join(" & ") : existing.pole?.name,
       teamNames: teams.map((t) => t.name),
       invitedByName: auth.user.fullName,
       expiresAt,
@@ -259,7 +320,7 @@ export async function PATCH(req: NextRequest) {
     });
 
     return NextResponse.json({
-      invitation: updated,
+      invitation: { ...updated, poleIds, poles },
       inviteUrl,
       emailSent: emailResult.sent,
       emailProvider: emailResult.provider,
@@ -310,7 +371,7 @@ export async function DELETE(req: NextRequest) {
   }
 }
 
-// PUT: invited member accepts invitation & creates account
+// PUT: invited member accepts invitation & creates account with 1 or 2 poles
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
@@ -335,7 +396,8 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Ce pseudo est déjà utilisé." }, { status: 409 });
     }
 
-    const teamIds: string[] = JSON.parse(invite.teamIds || "[]");
+    const poleIds = getInvitePoleIds(invite);
+    const teamIds: string[] = safeJsonParse<string[]>(invite.teamIds, []);
     const passwordHash = await hashPassword(parsed.data.password);
     const avatarColor = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
 
@@ -352,17 +414,17 @@ export async function PUT(req: NextRequest) {
           avatarColor,
           role: invite.role,
           status: "ACTIF",
-          poleId: invite.poleId,
+          poleId: poleIds[0] ?? invite.poleId,
           isCommunityManager: invite.isCommunityManager,
           isClientManager: invite.isClientManager,
+          poles: {
+            create: poleIds.map((poleId) => ({ poleId })),
+          },
           teams: {
             create: teamIds.map((teamId) => ({ teamId })),
           },
         },
-        include: {
-          pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
-          teams: { include: { team: { select: { id: true, slug: true, name: true, poleId: true } } } },
-        },
+        include: USER_RELATIONS_INCLUDE,
       });
 
       await tx.invitation.update({

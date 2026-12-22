@@ -104,7 +104,14 @@ export default function ProfilePage() {
             <Avatar name={fullName || "?"} color={avatarColor} url={avatarUrl} size={68} />
             <div className="space-y-2">
               <div className="flex items-center gap-2 flex-wrap">
-                {user?.pole && <CategoryTag category={user.pole.slug} />}
+                {(user?.poles && user.poles.length > 0
+                  ? user.poles
+                  : user?.pole
+                  ? [user.pole]
+                  : []
+                ).map((p) => (
+                  <CategoryTag key={p.id} category={p.slug} />
+                ))}
                 <span className="brut-tag bg-bg">{ROLE_LABELS[user?.role || "MEMBRE"]}</span>
                 {user?.teams.map((t) => (
                   <span key={t.id} className="brut-tag bg-tint">{t.name}</span>

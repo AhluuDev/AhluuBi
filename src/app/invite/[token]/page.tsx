@@ -11,6 +11,7 @@ interface InviteInfo {
   fullName: string;
   role: string;
   pole?: { name: string; color: string; softBg: string } | null;
+  poles?: { id: string; name: string; color: string; softBg: string }[];
   teams: { id: string; name: string }[];
   isCommunityManager: boolean;
   isClientManager: boolean;
@@ -105,7 +106,13 @@ export default function AcceptInvitePage() {
                 Email : <b>{invite.email}</b> · Rôle : <b>{ROLE_LABELS[invite.role] || invite.role}</b>
               </p>
               <p className="text-xs mt-0.5">
-                Pôle : <b>{invite.pole?.name || "—"}</b> · Équipe(s) :{" "}
+                Pôle(s) :{" "}
+                <b>
+                  {invite.poles && invite.poles.length > 0
+                    ? invite.poles.map((p) => p.name).join(" & ")
+                    : invite.pole?.name || "—"}
+                </b>{" "}
+                · Équipe(s) :{" "}
                 <b>{invite.teams.map((t) => t.name).join(", ") || "—"}</b>
               </p>
             </div>

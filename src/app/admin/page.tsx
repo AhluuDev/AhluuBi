@@ -29,6 +29,7 @@ interface AdminMember {
   isCommunityManager: boolean;
   isClientManager: boolean;
   pole: { id: string; name: string; slug: string } | null;
+  poles: { id: string; name: string; slug: string }[];
   teams: { id: string; name: string }[];
 }
 
@@ -43,6 +44,7 @@ interface InvitationRow {
   acceptedAt: string | null;
   createdAt: string;
   pole: { id: string; name: string; slug: string } | null;
+  poles: { id: string; name: string; slug: string }[];
   invitedBy: { id: string; fullName: string };
 }
 
@@ -92,7 +94,7 @@ export default function AdminPage() {
     fullName: "",
     email: "",
     role: "MEMBRE",
-    poleId: "",
+    poleIds: [] as string[],
     teamIds: [] as string[],
     isCommunityManager: false,
     isClientManager: false,
@@ -115,11 +117,11 @@ export default function AdminPage() {
       setPoles(loadedPoles);
       if (loadedPoles[0]) {
         setInvForm((f) =>
-          f.poleId
+          f.poleIds.length > 0
             ? f
             : {
                 ...f,
-                poleId: loadedPoles[0].id,
+                poleIds: [loadedPoles[0].id],
                 teamIds: loadedPoles[0].teams?.[0] ? [loadedPoles[0].teams[0].id] : [],
               }
         );
@@ -148,6 +150,10 @@ export default function AdminPage() {
     const email = invForm.email.trim().toLowerCase();
     if (!email.endsWith("@gmail.com")) {
       toast("Seules les adresses @gmail.com sont autorisées.", "error");
+      return;
+    }
+    if (invForm.poleIds.length === 0) {
+      toast("Sélectionnez au moins un pôle.", "error");
       return;
     }
     if (invForm.teamIds.length === 0) {
@@ -367,13 +373,53 @@ export default function AdminPage() {
                       </div>
                     </td>
                     <td className="py-3 px-3">
-                      <div className="flex flex-wrap gap-1">
-                        {m.pole && <CategoryTag category={m.pole.slug} />}
-                        {m.teams.map((t) => (
-                          <span key={t.id} className="text-[11px] font-semibold px-2 py-0.5 rounded-full border border-ink bg-bg">
-                            {t.name}
-                          </span>
-                        ))}
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {poles.map((p) => {
+                            const memberPoleIds =
+                              m.poles && m.poles.length > 0
+                                ? m.poles.map((mp) => mp.id)
+                                : m.pole
+                                ? [m.pole.id]
+                                : [];
+                            const active = memberPoleIds.includes(p.id);
+                            const togglePole = () => {
+                              const nextIds = active
+                                ? memberPoleIds.filter((id) => id !== p.id)
+                                : [...memberPoleIds, p.id];
+                              if (nextIds.length === 0) {
+                                toast("Un membre doit appartenir à au moins un pôle.", "error");
+                                return;
+                              }
+                              updateMember(m.id, { poleIds: nextIds }, "Pôle(s) mis à jour.");
+                            };
+                            const isDev = p.slug === "dev";
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={togglePole}
+                                title={active ? `Retirer du pôle ${p.name}` : `Ajouter au pôle ${p.name}`}
+                                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border-2 transition-colors ${
+                                  active
+                                    ? isDev
+                                      ? "border-ink bg-dev-soft text-ink"
+                                      : "border-ink bg-av-soft text-ink"
+                                    : "border-line bg-white text-mute hover:border-ink"
+                                }`}
+                              >
+                                {isDev ? "Dev" : "AV"}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {m.teams.map((t) => (
+                            <span key={t.id} className="text-[11px] font-semibold px-2 py-0.5 rounded-full border border-ink bg-bg">
+                              {t.name}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     </td>
                     <td className="py-3 px-3">
@@ -471,7 +517,14 @@ export default function AdminPage() {
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2 flex-wrap">
-                          {inv.pole && <CategoryTag category={inv.pole.slug} />}
+                          {(inv.poles && inv.poles.length > 0
+                            ? inv.poles
+                            : inv.pole
+                            ? [inv.pole]
+                            : []
+                          ).map((p) => (
+                            <CategoryTag key={p.id} category={p.slug} />
+                          ))}
                           <span className="text-xs font-semibold">
                             {ROLE_LABELS[inv.role] || inv.role}
                           </span>
@@ -620,18 +673,37 @@ export default function AdminPage() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-sm font-bold mb-1">Pôle *</label>
-                <select
-                  className="brut-field"
-                  value={invForm.poleId}
-                  onChange={(e) => setInvForm({ ...invForm, poleId: e.target.value })}
-                >
-                  {poles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      Pôle {p.name}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-sm font-bold mb-1.5">Pôle(s) * (1 ou 2)</label>
+                <div className="flex flex-wrap gap-2 min-h-[44px] items-center">
+                  {poles.map((p) => {
+                    const selected = invForm.poleIds.includes(p.id);
+                    const isDev = p.slug === "dev";
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setInvForm((f) => ({
+                            ...f,
+                            poleIds: selected
+                              ? f.poleIds.filter((id) => id !== p.id)
+                              : [...f.poleIds, p.id],
+                          }))
+                        }
+                        className={`px-3 py-1.5 rounded-full border-2 border-ink text-xs font-bold ${
+                          selected
+                            ? isDev
+                              ? "bg-dev-soft shadow-brut-sm"
+                              : "bg-av-soft shadow-brut-sm"
+                            : "bg-white text-mute hover:bg-tint"
+                        }`}
+                      >
+                        Pôle {p.name}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <div>
                 <label className="block text-sm font-bold mb-1">Rôle global</label>

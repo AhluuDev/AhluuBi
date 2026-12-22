@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { hashPassword, requireUser, serializeUser, verifyPassword } from "@/lib/auth";
+import { hashPassword, requireUser, serializeUser, USER_RELATIONS_INCLUDE, verifyPassword } from "@/lib/auth";
 import { safeErrorResponse } from "@/lib/services";
 
 const profileSchema = z.object({
@@ -71,10 +71,7 @@ export async function PATCH(req: NextRequest) {
     const updated = await prisma.user.update({
       where: { id: auth.user.id },
       data,
-      include: {
-        pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
-        teams: { include: { team: { select: { id: true, slug: true, name: true, poleId: true } } } },
-      },
+      include: USER_RELATIONS_INCLUDE,
     });
 
     return NextResponse.json({ user: serializeUser(updated) });

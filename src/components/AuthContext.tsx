@@ -21,6 +21,7 @@ export interface ClientUser {
   isClientManager: boolean;
   poleId: string | null;
   pole: { id: string; slug: string; name: string; color: string; softBg: string } | null;
+  poles: { id: string; slug: string; name: string; color: string; softBg: string }[];
   teams: { id: string; slug: string; name: string; poleId: string }[];
 }
 

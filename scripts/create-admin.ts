@@ -45,32 +45,54 @@ async function main() {
       throw new Error("Le mot de passe doit contenir au moins 8 caractères.");
     }
 
-    const poleSlug = (parseFlag("--pole") || "dev").toLowerCase() === "audiovisuel" ? "audiovisuel" : "dev";
+    const rawPoleArg = (parseFlag("--pole") || "dev").toLowerCase();
+    const poleSlugs =
+      rawPoleArg === "both" || rawPoleArg === "all"
+        ? ["dev", "audiovisuel"]
+        : Array.from(
+            new Set(
+              rawPoleArg
+                .split(",")
+                .map((s) => s.trim())
+                .filter((s) => s === "dev" || s === "audiovisuel")
+            )
+          );
+    if (poleSlugs.length === 0) poleSlugs.push("dev");
 
-    const pole = await prisma.pole.findUnique({
-      where: { slug: poleSlug },
+    const selectedPoles = await prisma.pole.findMany({
+      where: { slug: { in: poleSlugs } },
       include: { teams: true },
     });
-    if (!pole) {
+    if (selectedPoles.length === 0) {
       throw new Error("Structure absente : lancez d'abord `npm run db:seed`.");
     }
+    const primaryPole = selectedPoles[0];
 
     const passwordHash = await bcrypt.hash(password, 10);
     const existing = await prisma.user.findUnique({ where: { email } });
 
     if (existing) {
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: {
-          fullName,
-          passwordHash,
-          role: "ADMIN",
-          status: "ACTIF",
-          isCommunityManager: true,
-          isClientManager: true,
-        },
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: existing.id },
+          data: {
+            fullName,
+            passwordHash,
+            role: "ADMIN",
+            status: "ACTIF",
+            isCommunityManager: true,
+            isClientManager: true,
+            poleId: primaryPole.id,
+          },
+        });
+        await tx.userPole.deleteMany({ where: { userId: existing.id } });
+        await tx.userPole.createMany({
+          data: selectedPoles.map((p) => ({ userId: existing.id, poleId: p.id })),
+        });
       });
-      console.log(`Compte existant promu/mis à jour en ADMIN : ${email}`);
+      console.log(
+        `Compte existant promu/mis à jour en ADMIN : ${email} (pôles : ${selectedPoles.map((p) => p.name).join(" & ")})`
+      );
       return;
     }
 
@@ -79,7 +101,7 @@ async function main() {
       throw new Error(`Le pseudo @${pseudo} est déjà utilisé.`);
     }
 
-    const defaultTeam = pole.teams[0];
+    const defaultTeam = primaryPole.teams[0];
     await prisma.user.create({
       data: {
         email,
@@ -93,11 +115,16 @@ async function main() {
         status: "ACTIF",
         isCommunityManager: true,
         isClientManager: true,
-        poleId: pole.id,
+        poleId: primaryPole.id,
+        poles: {
+          create: selectedPoles.map((p) => ({ poleId: p.id })),
+        },
         teams: defaultTeam ? { create: [{ teamId: defaultTeam.id }] } : undefined,
       },
     });
-    console.log(`Administrateur créé avec succès : ${email} (@${pseudo}).`);
+    console.log(
+      `Administrateur créé avec succès : ${email} (@${pseudo}, pôles : ${selectedPoles.map((p) => p.name).join(" & ")}).`
+    );
   } finally {
     rl.close();
     await prisma.$disconnect();

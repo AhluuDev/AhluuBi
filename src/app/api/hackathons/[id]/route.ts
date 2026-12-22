@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireUser } from "@/lib/auth";
+import { requireUser, resolveUserPoles } from "@/lib/auth";
 import { createNotification, safeErrorResponse } from "@/lib/services";
 import { slugify } from "@/lib/utils";
 
@@ -64,7 +64,13 @@ export async function GET(
       pseudo: true,
       avatarColor: true,
       skills: true,
-      pole: { select: { name: true, slug: true } },
+      pole: { select: { id: true, name: true, slug: true } },
+      poles: {
+        include: {
+          pole: { select: { id: true, name: true, slug: true } },
+        },
+        orderBy: { joinedAt: "asc" },
+      },
     },
   });
 
@@ -109,16 +115,21 @@ export async function GET(
         })),
       })),
     },
-    freeMembers: freeMembers.map((u) => ({
-      ...u,
-      skills: (() => {
-        try {
-          return JSON.parse(u.skills || "[]");
-        } catch {
-          return [];
-        }
-      })(),
-    })),
+    freeMembers: freeMembers.map((u) => {
+      const poles = resolveUserPoles(u.pole, u.poles);
+      return {
+        ...u,
+        pole: poles[0] ?? u.pole,
+        poles,
+        skills: (() => {
+          try {
+            return JSON.parse(u.skills || "[]");
+          } catch {
+            return [];
+          }
+        })(),
+      };
+    }),
   });
 }
 

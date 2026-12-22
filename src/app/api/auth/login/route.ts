@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { createSession, verifyPassword, serializeUser } from "@/lib/auth";
+import { createSession, verifyPassword, serializeUser, USER_RELATIONS_INCLUDE } from "@/lib/auth";
 import { gmailSchema } from "@/lib/validation";
 
 const loginSchema = z.object({
@@ -23,10 +23,7 @@ export async function POST(req: NextRequest) {
     const email = parsed.data.email.trim().toLowerCase();
     const user = await prisma.user.findUnique({
       where: { email },
-      include: {
-        pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
-        teams: { include: { team: { select: { id: true, slug: true, name: true, poleId: true } } } },
-      },
+      include: USER_RELATIONS_INCLUDE,
     });
 
     if (!user) {

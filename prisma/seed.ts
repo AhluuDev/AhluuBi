@@ -201,6 +201,9 @@ async function main() {
           isCommunityManager: true,
           isClientManager: true,
           poleId: poleDev.id,
+          poles: {
+            create: [{ poleId: poleDev.id }],
+          },
           teams: {
             create: [{ teamId: teamsBySlug.backend.id }],
           },

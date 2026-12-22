@@ -23,6 +23,7 @@ interface DirectoryMember {
   isCommunityManager: boolean;
   isClientManager: boolean;
   pole: { id: string; slug: string; name: string } | null;
+  poles: { id: string; slug: string; name: string }[];
   teams: { id: string; name: string; slug: string }[];
   _count: { projectMemberships: number; assignedTasks: number };
 }
@@ -151,7 +152,9 @@ function DirectoryContent() {
               </div>
 
               <div className="flex flex-wrap gap-1.5">
-                {m.pole && <CategoryTag category={m.pole.slug} />}
+                {(m.poles && m.poles.length > 0 ? m.poles : m.pole ? [m.pole] : []).map((p) => (
+                  <CategoryTag key={p.id} category={p.slug} />
+                ))}
                 {m.teams.map((t) => (
                   <span key={t.id} className="brut-tag bg-bg text-[11px]">
                     {t.name}
@@ -200,7 +203,14 @@ function DirectoryContent() {
               <Avatar name={selected.fullName} color={selected.avatarColor} url={selected.avatarUrl} size={64} />
               <div className="space-y-1.5">
                 <div className="flex flex-wrap gap-1.5">
-                  {selected.pole && <CategoryTag category={selected.pole.slug} />}
+                  {(selected.poles && selected.poles.length > 0
+                    ? selected.poles
+                    : selected.pole
+                    ? [selected.pole]
+                    : []
+                  ).map((p) => (
+                    <CategoryTag key={p.id} category={p.slug} />
+                  ))}
                   {selected.teams.map((t) => (
                     <span key={t.id} className="brut-tag bg-bg">
                       {t.name}

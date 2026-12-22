@@ -282,15 +282,25 @@ async function run() {
         fullName: "Invité E2E",
         email: inviteEmail,
         role: "MEMBRE",
-        poleId: poleDev!.id,
+        poleIds: [poleDev!.id, poleAV!.id],
         teamIds: [poleDev!.teams[0].id],
       }),
     });
-    assert(rInv.status === 201 && typeof rInv.json.inviteUrl === "string", "Création invitation Gmail échouée");
+    assert(rInv.status === 201 && typeof rInv.json.inviteUrl === "string", "Création invitation Gmail multi-pôles échouée");
+    assert(
+      Array.isArray((rInv.json.invitation as { poles?: unknown[] }).poles) &&
+        (rInv.json.invitation as { poles: unknown[] }).poles.length === 2,
+      "Invitation multi-pôles doit retourner les 2 pôles"
+    );
     assert(typeof rInv.json.emailSent === "boolean", "Statut emailSent manquant dans la réponse invitation");
     const inviteId = (rInv.json.invitation as { id: string }).id;
     const token1 = (rInv.json.inviteUrl as string).split("/invite/")[1];
-    assert((await anon.req(`/api/invitations?token=${token1}`)).status === 200, "Vérification token 1 échouée");
+    const rCheck1 = await anon.req(`/api/invitations?token=${token1}`);
+    assert(
+      rCheck1.status === 200 &&
+        ((rCheck1.json.invitation as { poles?: unknown[] }).poles?.length || 0) === 2,
+      "Vérification token 1 (2 pôles) échouée"
+    );
 
     const rResend = await admin.req("/api/invitations", {
       method: "PATCH",
@@ -305,7 +315,26 @@ async function run() {
       (await admin.req(`/api/invitations?id=${inviteId}`, { method: "DELETE" })).status === 200,
       "Révocation invitation (DELETE) échouée"
     );
-    console.log("✅ 11. Invitations Gmail (rejet non-Gmail, création, renvoi, révocation) validées");
+    console.log("✅ 11. Invitations Gmail multi-pôles (rejet non-Gmail, création, renvoi, révocation) validées");
+
+    // 11b. Assign member to BOTH poles & verify directory filtering on both poles
+    const rAssignBoth = await admin.req("/api/members", {
+      method: "PATCH",
+      body: JSON.stringify({ id: memberUser.id, poleIds: [poleDev!.id, poleAV!.id] }),
+    });
+    assert(rAssignBoth.status === 200, "Affectation 2 pôles sur membre échouée");
+    assert(
+      ((rAssignBoth.json.member as { poles?: unknown[] }).poles?.length || 0) === 2,
+      "Le membre doit appartenir aux 2 pôles"
+    );
+    const rInDev = await admin.req(`/api/members?poleId=${poleDev!.id}`);
+    const rInAV = await admin.req(`/api/members?poleId=${poleAV!.id}`);
+    assert(
+      (rInDev.json.members as { id: string }[]).some((m) => m.id === memberUser.id) &&
+        (rInAV.json.members as { id: string }[]).some((m) => m.id === memberUser.id),
+      "Le membre bi-pôle doit apparaître dans les filtres Dev ET Audiovisuel"
+    );
+    console.log("✅ 11b. Affectation & filtrage annuaire sur 2 pôles simultanés validés");
 
     // 12. Messaging send & delete in #general
     const rChannels = await admin.req("/api/channels");

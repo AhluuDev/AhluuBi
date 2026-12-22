@@ -22,6 +22,7 @@ model Pole {
 
   teams         Team[]
   users         User[]
+  userPoles     UserPole[]
   invitations   Invitation[]
   channels      Channel[]
   ideas         Idea[]
@@ -67,6 +68,7 @@ model User {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
+  poles               UserPole[]
   teams               UserTeam[]
   sessions            Session[]
   sentInvitations     Invitation[]          @relation("InvitedBy")
@@ -95,6 +97,17 @@ model User {
   socialPosts         SocialPost[]
   assignedClients     Client[]
   clientInteractions  ClientInteraction[]
+}
+
+model UserPole {
+  userId   String
+  poleId   String
+  joinedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pole Pole @relation(fields: [poleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, poleId])
 }
 
 model UserTeam {
@@ -128,6 +141,7 @@ model Invitation {
   role               String    @default("MEMBRE")
   poleId             String?
   pole               Pole?     @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  poleIds            String    @default("[]") // JSON string[] (1 ou 2 pôles)
   teamIds            String    @default("[]") // JSON string[]
   isCommunityManager Boolean   @default(false)
   isClientManager    Boolean   @default(false)

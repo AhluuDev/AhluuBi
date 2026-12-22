@@ -7,6 +7,14 @@ import { prisma } from "./prisma";
 export const SESSION_COOKIE_NAME = "ahluu_session";
 const SESSION_TTL_DAYS = 14;
 
+export interface PoleSummary {
+  id: string;
+  slug: string;
+  name: string;
+  color: string;
+  softBg: string;
+}
+
 export interface SafeUser {
   id: string;
   email: string;
@@ -24,8 +32,42 @@ export interface SafeUser {
   isCommunityManager: boolean;
   isClientManager: boolean;
   poleId: string | null;
-  pole: { id: string; slug: string; name: string; color: string; softBg: string } | null;
+  pole: PoleSummary | null;
+  poles: PoleSummary[];
   teams: { id: string; slug: string; name: string; poleId: string }[];
+}
+
+export const USER_RELATIONS_INCLUDE = {
+  pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
+  poles: {
+    include: {
+      pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
+    },
+    orderBy: { joinedAt: "asc" as const },
+  },
+  teams: {
+    include: {
+      team: { select: { id: true, slug: true, name: true, poleId: true } },
+    },
+  },
+};
+
+export function resolveUserPoles<T extends { id: string }>(
+  primaryPole: T | null | undefined,
+  userPoles: { pole: T }[] | null | undefined
+): T[] {
+  const result: T[] = [];
+  const seen = new Set<string>();
+  for (const up of userPoles || []) {
+    if (up?.pole && !seen.has(up.pole.id)) {
+      seen.add(up.pole.id);
+      result.push(up.pole);
+    }
+  }
+  if (primaryPole && !seen.has(primaryPole.id)) {
+    result.unshift(primaryPole);
+  }
+  return result;
 }
 
 export function hashToken(token: string): string {
@@ -61,7 +103,8 @@ export function serializeUser(user: {
   isCommunityManager: boolean;
   isClientManager: boolean;
   poleId: string | null;
-  pole: { id: string; slug: string; name: string; color: string; softBg: string } | null;
+  pole: PoleSummary | null;
+  poles?: { pole: PoleSummary }[];
   teams: { team: { id: string; slug: string; name: string; poleId: string } }[];
 }): SafeUser {
   let skills: string[] = [];
@@ -70,6 +113,7 @@ export function serializeUser(user: {
   } catch {
     skills = [];
   }
+  const resolvedPoles = resolveUserPoles(user.pole, user.poles);
   return {
     id: user.id,
     email: user.email,
@@ -86,8 +130,9 @@ export function serializeUser(user: {
     status: user.status,
     isCommunityManager: user.isCommunityManager,
     isClientManager: user.isClientManager,
-    poleId: user.poleId,
-    pole: user.pole,
+    poleId: resolvedPoles[0]?.id ?? user.poleId,
+    pole: resolvedPoles[0] ?? user.pole,
+    poles: resolvedPoles,
     teams: user.teams.map((t) => t.team),
   };
 }
@@ -144,14 +189,7 @@ export async function getCurrentUser(): Promise<SafeUser | null> {
       where: { tokenHash: hashToken(token) },
       include: {
         user: {
-          include: {
-            pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
-            teams: {
-              include: {
-                team: { select: { id: true, slug: true, name: true, poleId: true } },
-              },
-            },
-          },
+          include: USER_RELATIONS_INCLUDE,
         },
       },
     });

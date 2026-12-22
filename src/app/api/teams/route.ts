@@ -34,24 +34,38 @@ export async function GET() {
         },
         orderBy: { name: "asc" },
       },
-      _count: { select: { users: { where: { status: "ACTIF" } } } },
+      users: { where: { status: "ACTIF" }, select: { id: true } },
+      userPoles: { where: { user: { status: "ACTIF" } }, select: { userId: true } },
     },
     orderBy: { name: "asc" },
   });
 
   return NextResponse.json({
-    poles: poles.map((p) => ({
-      ...p,
-      teams: p.teams.map((t) => ({
-        id: t.id,
-        slug: t.slug,
-        name: t.name,
-        description: t.description,
-        poleId: t.poleId,
-        channelId: t.channels[0]?.id || null,
-        members: t.members.map((m) => m.user),
-      })),
-    })),
+    poles: poles.map((p) => {
+      const uniqueActiveUserIds = new Set([
+        ...p.users.map((u) => u.id),
+        ...p.userPoles.map((up) => up.userId),
+      ]);
+      return {
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        color: p.color,
+        softBg: p.softBg,
+        description: p.description,
+        createdAt: p.createdAt,
+        _count: { users: uniqueActiveUserIds.size },
+        teams: p.teams.map((t) => ({
+          id: t.id,
+          slug: t.slug,
+          name: t.name,
+          description: t.description,
+          poleId: t.poleId,
+          channelId: t.channels[0]?.id || null,
+          members: t.members.map((m) => m.user),
+        })),
+      };
+    }),
   });
 }
 
