@@ -15,6 +15,7 @@ const ALLOWED_DOC_TYPES = new Set([
   "text/plain",
   "text/markdown",
   "text/csv",
+  "text/html",
   "application/json",
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -48,6 +49,8 @@ const MIME_BY_EXT: Record<string, string> = {
   ".txt": "text/plain",
   ".md": "text/markdown",
   ".csv": "text/csv",
+  ".html": "text/html",
+  ".htm": "text/html",
   ".json": "application/json",
   ".doc": "application/msword",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -120,7 +123,7 @@ export async function saveUploadedFile(file: File): Promise<{
 
   if (!isImage && !isDoc) {
     throw new UploadValidationError(
-      `Type de fichier non autorisé (${mimeType}). Formats acceptés : images (JPG, PNG, GIF, WebP), PDF, documents Office, texte, ZIP.`
+      `Type de fichier non autorisé (${mimeType}). Formats acceptés : images (JPG, PNG, GIF, WebP), PDF, HTML, documents Office, texte, ZIP.`
     );
   }
 

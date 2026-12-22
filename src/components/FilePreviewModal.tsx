@@ -28,9 +28,14 @@ function isPdfFile(file: PreviewFile): boolean {
   return /\.pdf$/i.test(file.name || file.url);
 }
 
+function isHtmlFile(file: PreviewFile): boolean {
+  if (file.mimeType?.split(";")[0].trim().toLowerCase() === "text/html") return true;
+  return /\.html?$/i.test(file.name || file.url);
+}
+
 function isTextFile(file: PreviewFile): boolean {
   if (file.mimeType?.startsWith("text/") || file.mimeType === "application/json") return true;
-  return /\.(txt|md|csv|json)$/i.test(file.name || file.url);
+  return /\.(txt|md|csv|json|html?)$/i.test(file.name || file.url);
 }
 
 function renderTextWithLinks(text: string) {
@@ -63,8 +68,10 @@ export function FilePreviewModal({
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loadingText, setLoadingText] = useState(false);
   const [textError, setTextError] = useState(false);
+  const [htmlView, setHtmlView] = useState<"preview" | "code">("preview");
 
   useEffect(() => {
+    setHtmlView("preview");
     if (!file || !isTextFile(file)) {
       setTextContent(null);
       setLoadingText(false);
@@ -127,6 +134,56 @@ export function FilePreviewModal({
           ) : isPdfFile(file) ? (
             <div className="border-2 border-ink rounded-2xl bg-white overflow-hidden h-[60vh]">
               <iframe src={file.url} title={file.name} className="w-full h-full" />
+            </div>
+          ) : isHtmlFile(file) ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHtmlView("preview")}
+                  className={`px-3 py-1.5 rounded-full border-2 border-ink text-xs font-bold transition-colors ${
+                    htmlView === "preview" ? "bg-yel shadow-brut-sm" : "bg-white hover:bg-tint"
+                  }`}
+                >
+                  Aperçu isolé
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHtmlView("code")}
+                  className={`px-3 py-1.5 rounded-full border-2 border-ink text-xs font-bold transition-colors ${
+                    htmlView === "code" ? "bg-yel shadow-brut-sm" : "bg-white hover:bg-tint"
+                  }`}
+                >
+                  Code source
+                </button>
+                <span className="text-[11px] text-mute ml-auto">
+                  Scripts désactivés (sandbox)
+                </span>
+              </div>
+              {loadingText ? (
+                <div className="border-2 border-ink rounded-2xl bg-white p-6 text-sm text-mute">
+                  Chargement de l’aperçu...
+                </div>
+              ) : textError ? (
+                <div className="border-2 border-ink rounded-2xl bg-white p-6 text-sm text-hi font-semibold">
+                  Impossible d’afficher l’aperçu. Utilisez le bouton Télécharger ci-dessous.
+                </div>
+              ) : htmlView === "preview" ? (
+                <div className="border-2 border-ink rounded-2xl bg-white overflow-hidden h-[60vh]">
+                  <iframe
+                    sandbox=""
+                    srcDoc={textContent || ""}
+                    title={file.name}
+                    className="w-full h-full bg-white"
+                  />
+                </div>
+              ) : (
+                <div className="border-2 border-ink rounded-2xl bg-white p-4 max-h-[55vh] overflow-auto">
+                  <pre className="text-sm whitespace-pre-wrap break-words font-mono leading-relaxed m-0">
+                    {textContent || ""}
+                  </pre>
+                </div>
+              )}
             </div>
           ) : isTextFile(file) ? (
             <div className="border-2 border-ink rounded-2xl bg-white p-4 max-h-[55vh] overflow-auto">
