@@ -41,7 +41,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [hoveredTip, setHoveredTip] = useState<{ label: string; top: number } | null>(null);
+  const [hoveredTip, setHoveredTip] = useState<{ label: string; top: number; visible: boolean; animateTop: boolean }>({
+    label: "",
+    top: 0,
+    visible: false,
+    animateTop: false,
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
@@ -58,7 +63,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   function toggleCollapsed() {
-    setHoveredTip(null);
+    hideTip();
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -70,18 +75,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
   }
 
-  function showTip(e: React.MouseEvent<HTMLElement>, label: string, isCompact: boolean) {
+  function showTipAt(el: HTMLElement, label: string, isCompact: boolean) {
     if (!isCompact || !asideRef.current) return;
-    const itemRect = e.currentTarget.getBoundingClientRect();
+    const itemRect = el.getBoundingClientRect();
     const asideRect = asideRef.current.getBoundingClientRect();
-    setHoveredTip({
+    const nextTop = itemRect.top - asideRect.top + itemRect.height / 2;
+    setHoveredTip((prev) => ({
       label,
-      top: itemRect.top - asideRect.top + itemRect.height / 2,
-    });
+      top: nextTop,
+      visible: true,
+      animateTop: prev.visible,
+    }));
+  }
+
+  function showTip(e: React.MouseEvent<HTMLElement>, label: string, isCompact: boolean) {
+    showTipAt(e.currentTarget, label, isCompact);
   }
 
   function hideTip() {
-    setHoveredTip(null);
+    setHoveredTip((prev) =>
+      prev.visible ? { ...prev, visible: false, animateTop: false } : prev
+    );
   }
 
   useEffect(() => {
@@ -168,16 +182,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       href={href}
       aria-label={isCompact ? label : undefined}
       onMouseEnter={(e) => showTip(e, label, isCompact)}
-      onMouseLeave={hideTip}
-      onFocus={(e) => {
-        if (!isCompact || !asideRef.current) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        const a = asideRef.current.getBoundingClientRect();
-        setHoveredTip({ label, top: r.top - a.top + r.height / 2 });
-      }}
+      onFocus={(e) => showTipAt(e.currentTarget, label, isCompact)}
       onBlur={hideTip}
       className={`brut-nav ${
-        isCompact ? "w-[42px] h-[42px] mx-auto justify-center !p-0" : ""
+        isCompact
+          ? "w-[42px] h-[42px] mx-auto justify-center !p-0 transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:scale-[1.06]"
+          : ""
       } ${isActive(href, exact) ? "brut-nav-on" : ""}`}
     >
       <Icon size={18} strokeWidth={1.9} className="flex-none" />
@@ -209,6 +219,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <nav
         onScroll={hideTip}
+        onMouseLeave={hideTip}
         className="flex flex-col gap-1 flex-1 overflow-y-auto no-scrollbar py-0.5"
       >
         {mainNav.map((item) =>
@@ -278,11 +289,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen w-full flex bg-bg">
-      {/* Desktop Sidebar — collapsible between 240px and 72px with steady icons & instant tooltips */}
+      {/* Desktop Sidebar — collapsible between 240px and 72px with smooth gliding tooltip */}
       <aside
         ref={asideRef}
         onMouseLeave={hideTip}
-        className={`hidden lg:flex flex-none bg-side border-r-2 border-ink px-3 py-5 flex-col sticky top-0 h-screen transition-[width] duration-150 ease-out ${
+        className={`hidden lg:flex flex-none bg-side border-r-2 border-ink px-3 py-5 flex-col sticky top-0 h-screen transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           collapsed ? "w-[72px]" : "w-[240px]"
         }`}
       >
@@ -296,19 +307,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <ChevronLeft
             size={14}
             strokeWidth={2.5}
-            className={`transition-transform duration-150 ease-out ${
+            className={`transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               collapsed ? "rotate-180" : ""
             }`}
           />
         </button>
         {renderSidebarContent(collapsed)}
 
-        {/* Instant unclipped tooltip floating outside scrollable nav */}
-        {collapsed && hoveredTip && (
+        {/* Smooth gliding unclipped tooltip floating outside scrollable nav */}
+        {collapsed && hoveredTip.label && (
           <div
             role="tooltip"
-            style={{ top: hoveredTip.top }}
-            className="pointer-events-none absolute left-[76px] -translate-y-1/2 z-50 whitespace-nowrap bg-ink text-[#FFF8F0] text-xs font-bold px-2.5 py-1.5 rounded-lg border-2 border-ink shadow-brut-sm"
+            style={{
+              top: hoveredTip.top,
+              transitionProperty: hoveredTip.animateTop ? "top, opacity, transform" : "opacity, transform",
+              transitionDuration: "160ms",
+              transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+            className={`pointer-events-none absolute left-[76px] -translate-y-1/2 z-50 whitespace-nowrap bg-ink text-[#FFF8F0] text-xs font-bold px-2.5 py-1.5 rounded-lg border-2 border-ink shadow-brut-sm ${
+              hoveredTip.visible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-1.5"
+            }`}
           >
             {hoveredTip.label}
           </div>
