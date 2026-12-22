@@ -1,0 +1,186 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/auth";
+import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
+import { computeProgress, slugify } from "@/lib/utils";
+
+const createProjectSchema = z.object({
+  name: z.string().min(2, "Nom du projet requis.").max(100),
+  description: z.string().max(1000).optional(),
+  objectives: z.string().max(1000).optional(),
+  category: z.enum(["DEVELOPPEMENT", "AUDIOVISUEL", "CLIENT", "INTERNE"]),
+  githubUrl: z.string().max(300).nullable().optional(),
+  startDate: z.string().nullable().optional(),
+  dueDate: z.string().nullable().optional(),
+  leadId: z.string().optional(),
+  clientId: z.string().nullable().optional(),
+  memberIds: z.array(z.string()).optional(),
+  synopsis: z.string().optional(),
+  driveFolderUrl: z.string().optional(),
+});
+
+export async function GET(req: NextRequest) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+
+  const category = req.nextUrl.searchParams.get("category") || undefined;
+  const status = req.nextUrl.searchParams.get("status") || undefined;
+  const q = (req.nextUrl.searchParams.get("q") || "").trim();
+  const isAdmin = auth.user.role === "ADMIN";
+
+  const projects = await prisma.project.findMany({
+    where: {
+      ...(isAdmin
+        ? {}
+        : { OR: [{ leadId: auth.user.id }, { members: { some: { userId: auth.user.id } } }] }),
+      ...(category ? { category } : {}),
+      ...(status ? { status } : {}),
+      ...(q ? { OR: [{ name: { contains: q } }, { description: { contains: q } }] } : {}),
+    },
+    include: {
+      lead: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+      client: { select: { id: true, name: true, company: true } },
+      members: {
+        include: {
+          user: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+        },
+      },
+      tasks: { select: { status: true } },
+      videoProduction: { select: { stage: true, publishDate: true } },
+    },
+    orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+  });
+
+  return NextResponse.json({
+    projects: projects.map((p) => ({
+      ...p,
+      externalLinks: (() => {
+        try {
+          return JSON.parse(p.externalLinks || "[]");
+        } catch {
+          return [];
+        }
+      })(),
+      progress: computeProgress(p.tasks),
+      taskCounts: {
+        total: p.tasks.length,
+        done: p.tasks.filter((t) => t.status === "TERMINEE").length,
+      },
+    })),
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await req.json();
+    const parsed = createProjectSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Données invalides." },
+        { status: 400 }
+      );
+    }
+
+    const leadId = parsed.data.leadId || auth.user.id;
+    const baseSlug = slugify(parsed.data.name) || "projet";
+    const exists = await prisma.project.findUnique({ where: { slug: baseSlug } });
+    const slug = exists ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
+
+    const leadRole =
+      parsed.data.category === "DEVELOPPEMENT"
+        ? "SCRUM_MASTER"
+        : parsed.data.category === "AUDIOVISUEL"
+        ? "CHEF_VIDEO"
+        : "RESPONSABLE";
+
+    const uniqueMemberIds = Array.from(
+      new Set([leadId, auth.user.id, ...(parsed.data.memberIds || [])])
+    );
+
+    const project = await prisma.$transaction(async (tx) => {
+      const created = await tx.project.create({
+        data: {
+          slug,
+          name: parsed.data.name.trim(),
+          description: parsed.data.description?.trim() || "",
+          objectives: parsed.data.objectives?.trim() || "",
+          category: parsed.data.category,
+          status: "EN_COURS",
+          githubUrl: parsed.data.githubUrl || null,
+          startDate: parsed.data.startDate ? new Date(parsed.data.startDate) : new Date(),
+          dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null,
+          leadId,
+          createdById: auth.user.id,
+          clientId: parsed.data.clientId || null,
+          members: {
+            create: uniqueMemberIds.map((userId) => ({
+              userId,
+              projectRole: userId === leadId ? leadRole : "COLLABORATEUR",
+            })),
+          },
+          ...(parsed.data.category === "AUDIOVISUEL"
+            ? {
+                videoProduction: {
+                  create: {
+                    synopsis: parsed.data.synopsis || parsed.data.description || "",
+                    stage: "IDEE",
+                    driveFolderUrl: parsed.data.driveFolderUrl || null,
+                    publishDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null,
+                  },
+                },
+              }
+            : {}),
+        },
+        include: {
+          lead: { select: { id: true, fullName: true, pseudo: true } },
+        },
+      });
+
+      await tx.channel.create({
+        data: {
+          slug: `projet-${slug}`,
+          name: created.name,
+          description: `Canal privé du projet ${created.name}.`,
+          type: "PROJECT",
+          isPrivate: true,
+          projectId: created.id,
+          members: { create: uniqueMemberIds.map((userId) => ({ userId })) },
+        },
+      });
+
+      return created;
+    });
+
+    await logActivity({
+      userId: auth.user.id,
+      projectId: project.id,
+      action: "CREATE_PROJECT",
+      entityType: "PROJECT",
+      entityId: project.id,
+      details: `Création du projet « ${project.name} » (${project.category})`,
+    });
+
+    await Promise.all(
+      uniqueMemberIds
+        .filter((uid) => uid !== auth.user.id)
+        .map((uid) =>
+          createNotification({
+            userId: uid,
+            type: "PROJECT_INVITE",
+            title: "Nouveau projet",
+            content: `${auth.user.fullName} vous a ajouté au projet « ${project.name} ».`,
+            linkUrl: `/projects/${project.id}`,
+          })
+        )
+    );
+
+    return NextResponse.json({ project }, { status: 201 });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}

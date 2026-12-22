@@ -1,0 +1,180 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireCommunityAccess } from "@/lib/auth";
+import { safeErrorResponse } from "@/lib/services";
+
+export async function GET() {
+  const auth = await requireCommunityAccess();
+  if ("error" in auth) return auth.error;
+
+  const [accounts, posts] = await Promise.all([
+    prisma.socialAccount.findMany({
+      include: {
+        owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+        _count: { select: { posts: true } },
+      },
+      orderBy: { followersCount: "desc" },
+    }),
+    prisma.socialPost.findMany({
+      include: {
+        account: { select: { id: true, platform: true, handle: true, displayName: true } },
+        author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+      },
+      orderBy: [{ scheduledAt: "asc" }, { createdAt: "desc" }],
+    }),
+  ]);
+
+  const totalFollowers = accounts.reduce((acc, a) => acc + a.followersCount, 0);
+  const totalViews = posts.reduce((acc, p) => acc + p.views, 0);
+  const totalEngagement = posts.reduce((acc, p) => acc + p.likes + p.commentsCount + p.shares, 0);
+
+  return NextResponse.json({
+    accounts,
+    posts,
+    stats: {
+      totalFollowers,
+      totalViews,
+      totalEngagement,
+      publishedCount: posts.filter((p) => p.status === "PUBLIE").length,
+      scheduledCount: posts.filter((p) => p.status === "PLANIFIE").length,
+      draftCount: posts.filter((p) => p.status === "BROUILLON" || p.status === "IDEE").length,
+    },
+  });
+}
+
+const accountSchema = z.object({
+  kind: z.literal("account"),
+  platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE", "LINKEDIN", "X_TWITTER", "FACEBOOK", "GITHUB"]),
+  handle: z.string().min(1).max(80),
+  displayName: z.string().min(1).max(80),
+  url: z.string().nullable().optional(),
+  followersCount: z.number().int().min(0).default(0),
+  engagementRate: z.number().min(0).max(100).default(0),
+  notes: z.string().max(500).optional(),
+});
+
+const postSchema = z.object({
+  kind: z.literal("post"),
+  accountId: z.string().min(1),
+  title: z.string().min(2).max(140),
+  content: z.string().min(2).max(2000),
+  mediaUrl: z.string().nullable().optional(),
+  status: z.enum(["IDEE", "BROUILLON", "PLANIFIE", "PUBLIE"]).default("BROUILLON"),
+  scheduledAt: z.string().nullable().optional(),
+});
+
+export async function POST(req: NextRequest) {
+  const auth = await requireCommunityAccess();
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await req.json();
+    if (body.kind === "account") {
+      const parsed = accountSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
+      }
+      const account = await prisma.socialAccount.create({
+        data: {
+          platform: parsed.data.platform,
+          handle: parsed.data.handle.trim(),
+          displayName: parsed.data.displayName.trim(),
+          url: parsed.data.url || null,
+          followersCount: parsed.data.followersCount,
+          engagementRate: parsed.data.engagementRate,
+          notes: parsed.data.notes || "",
+          ownerId: auth.user.id,
+        },
+      });
+      return NextResponse.json({ account }, { status: 201 });
+    }
+
+    const parsed = postSchema.safeParse({ ...body, kind: "post" });
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
+    }
+    const post = await prisma.socialPost.create({
+      data: {
+        accountId: parsed.data.accountId,
+        title: parsed.data.title.trim(),
+        content: parsed.data.content.trim(),
+        mediaUrl: parsed.data.mediaUrl || null,
+        status: parsed.data.status,
+        scheduledAt: parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null,
+        publishedAt: parsed.data.status === "PUBLIE" ? new Date() : null,
+        authorId: auth.user.id,
+      },
+      include: {
+        account: { select: { id: true, platform: true, handle: true, displayName: true } },
+        author: { select: { id: true, fullName: true } },
+      },
+    });
+    return NextResponse.json({ post }, { status: 201 });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = await requireCommunityAccess();
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await req.json();
+    if (body.kind === "account" && body.id) {
+      const account = await prisma.socialAccount.update({
+        where: { id: body.id },
+        data: {
+          ...(body.followersCount !== undefined ? { followersCount: Number(body.followersCount) } : {}),
+          ...(body.engagementRate !== undefined ? { engagementRate: Number(body.engagementRate) } : {}),
+          ...(body.status !== undefined ? { status: body.status } : {}),
+          ...(body.notes !== undefined ? { notes: String(body.notes) } : {}),
+        },
+      });
+      return NextResponse.json({ account });
+    }
+
+    if (body.id) {
+      const post = await prisma.socialPost.update({
+        where: { id: body.id },
+        data: {
+          ...(body.status !== undefined
+            ? {
+                status: body.status,
+                ...(body.status === "PUBLIE" ? { publishedAt: new Date() } : {}),
+              }
+            : {}),
+          ...(body.likes !== undefined ? { likes: Number(body.likes) } : {}),
+          ...(body.commentsCount !== undefined ? { commentsCount: Number(body.commentsCount) } : {}),
+          ...(body.shares !== undefined ? { shares: Number(body.shares) } : {}),
+          ...(body.views !== undefined ? { views: Number(body.views) } : {}),
+          ...(body.title !== undefined ? { title: String(body.title) } : {}),
+          ...(body.content !== undefined ? { content: String(body.content) } : {}),
+        },
+      });
+      return NextResponse.json({ post });
+    }
+    return NextResponse.json({ error: "Requête invalide." }, { status: 400 });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const auth = await requireCommunityAccess();
+  if ("error" in auth) return auth.error;
+
+  const id = req.nextUrl.searchParams.get("id");
+  const kind = req.nextUrl.searchParams.get("kind") || "post";
+  if (!id) return NextResponse.json({ error: "id requis." }, { status: 400 });
+
+  if (kind === "account") {
+    await prisma.socialAccount.delete({ where: { id } });
+  } else {
+    await prisma.socialPost.delete({ where: { id } });
+  }
+  return NextResponse.json({ ok: true });
+}

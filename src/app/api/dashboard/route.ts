@@ -1,0 +1,146 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/auth";
+import { computeProgress } from "@/lib/utils";
+
+export async function GET() {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+  const user = auth.user;
+
+  const isAdmin = user.role === "ADMIN";
+
+  // My tasks (not completed first, then recently completed)
+  const myTasks = await prisma.task.findMany({
+    where: {
+      assigneeId: user.id,
+      projectId: { not: null },
+    },
+    include: {
+      project: {
+        select: { id: true, name: true, slug: true, category: true },
+      },
+      assignee: {
+        select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true },
+      },
+    },
+    orderBy: [{ status: "asc" }, { dueDate: "asc" }, { order: "asc" }],
+    take: 8,
+  });
+
+  // Sort so active tasks appear first, completed at bottom
+  const sortedTasks = [...myTasks].sort((a, b) => {
+    const aDone = a.status === "TERMINEE" ? 1 : 0;
+    const bDone = b.status === "TERMINEE" ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    const ad = a.dueDate ? new Date(a.dueDate).getTime() : Infinity;
+    const bd = b.dueDate ? new Date(b.dueDate).getTime() : Infinity;
+    return ad - bd;
+  });
+
+  const pendingTaskCount = await prisma.task.count({
+    where: {
+      assigneeId: user.id,
+      status: { not: "TERMINEE" },
+    },
+  });
+
+  // Active projects visible to user
+  const projects = await prisma.project.findMany({
+    where: {
+      status: { notIn: ["CLOTURE"] },
+      ...(isAdmin
+        ? {}
+        : {
+            OR: [{ leadId: user.id }, { members: { some: { userId: user.id } } }],
+          }),
+    },
+    include: {
+      lead: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+      tasks: { select: { status: true } },
+      _count: { select: { members: true, tasks: true } },
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 5,
+  });
+
+  const formattedProjects = projects.map((p) => ({
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    category: p.category,
+    status: p.status,
+    dueDate: p.dueDate,
+    lead: p.lead,
+    progress: computeProgress(p.tasks),
+    memberCount: p._count.members,
+    taskCount: p._count.tasks,
+  }));
+
+  // Pinned announcement
+  const announcement = await prisma.announcement.findFirst({
+    where: { isPinned: true },
+    include: {
+      author: { select: { id: true, fullName: true, pseudo: true } },
+      pole: { select: { id: true, name: true, slug: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  // Upcoming calendar events
+  const upcomingEvents = await prisma.calendarEvent.findMany({
+    where: { startAt: { gte: new Date(Date.now() - 1000 * 60 * 60 * 24) } },
+    include: {
+      pole: { select: { id: true, name: true, slug: true } },
+    },
+    orderBy: { startAt: "asc" },
+    take: 4,
+  });
+
+  // Recent discussions from public/team/accessible channels
+  const userProjectIds = projects.map((p) => p.id);
+  const recentMessages = await prisma.message.findMany({
+    where: {
+      deletedAt: null,
+      channel: {
+        OR: [
+          { type: { in: ["GENERAL", "POLE", "TEAM"] } },
+          { projectId: { in: userProjectIds } },
+          { members: { some: { userId: user.id } } },
+        ],
+      },
+    },
+    include: {
+      author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+      channel: { select: { id: true, name: true, slug: true, type: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+
+  // Deduplicate by channel, pick most recent 3
+  const seenChannels = new Set<string>();
+  const discussions: typeof recentMessages = [];
+  for (const m of recentMessages) {
+    if (seenChannels.has(m.channelId)) continue;
+    // Prefer #backend and #montage feel if present, otherwise natural recency
+    if (m.channel.type === "DM") continue;
+    seenChannels.add(m.channelId);
+    discussions.push(m);
+    if (discussions.length >= 3) break;
+  }
+
+  const unreadNotifications = await prisma.notification.count({
+    where: { userId: user.id, isRead: false },
+  });
+
+  return NextResponse.json({
+    tasks: sortedTasks.slice(0, 6),
+    pendingTaskCount,
+    projects: formattedProjects,
+    announcement,
+    upcomingEvents,
+    discussions,
+    unreadNotifications,
+  });
+}

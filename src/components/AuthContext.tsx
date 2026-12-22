@@ -1,0 +1,153 @@
+"use client";
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useRouter, usePathname } from "next/navigation";
+
+export interface ClientUser {
+  id: string;
+  email: string;
+  fullName: string;
+  pseudo: string;
+  avatarUrl: string | null;
+  avatarColor: string;
+  bio: string;
+  skills: string[];
+  githubUrl: string | null;
+  portfolioUrl: string | null;
+  youtubeUrl: string | null;
+  role: string;
+  status: string;
+  isCommunityManager: boolean;
+  isClientManager: boolean;
+  poleId: string | null;
+  pole: { id: string; slug: string; name: string; color: string; softBg: string } | null;
+  teams: { id: string; slug: string; name: string; poleId: string }[];
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone: "ok" | "error" | "info";
+}
+
+interface AuthContextValue {
+  user: ClientUser | null;
+  loading: boolean;
+  unreadNotifications: number;
+  setUnreadNotifications: React.Dispatch<React.SetStateAction<number>>;
+  refreshUser: () => Promise<void>;
+  logout: () => Promise<void>;
+  toast: (message: string, tone?: "ok" | "error" | "info") => void;
+}
+
+const AuthContext = createContext<AuthContextValue>({
+  user: null,
+  loading: true,
+  unreadNotifications: 0,
+  setUnreadNotifications: () => {},
+  refreshUser: async () => {},
+  logout: async () => {},
+  toast: () => {},
+});
+
+const AUTH_FREE_PATHS = ["/login", "/invite"];
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<ClientUser | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const isPublic =
+    pathname === "/" || AUTH_FREE_PATHS.some((p) => pathname?.startsWith(p));
+
+  const toast = useCallback((message: string, tone: "ok" | "error" | "info" = "ok") => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev, { id, message, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setUser(data.user);
+        setUnreadNotifications(data.unreadNotifications || 0);
+      } else {
+        setUser(null);
+      }
+    } catch {
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshUser();
+  }, [refreshUser]);
+
+  useEffect(() => {
+    if (!loading && !user && !isPublic) {
+      router.replace("/login");
+    }
+  }, [loading, user, isPublic, router]);
+
+  // Listen to real-time notification SSE events when authenticated
+  useEffect(() => {
+    if (!user) return;
+    const es = new EventSource("/api/messages/stream");
+    es.onmessage = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.type === "notification:new") {
+          setUnreadNotifications((c) => c + 1);
+          toast(data.payload?.title || "Nouvelle notification", "info");
+        }
+      } catch {
+        // ignore heartbeat
+      }
+    };
+    return () => es.close();
+  }, [user, toast]);
+
+  const logout = useCallback(async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+    setUnreadNotifications(0);
+    router.replace("/login");
+  }, [router]);
+
+  return (
+    <AuthContext.Provider
+      value={{ user, loading, unreadNotifications, setUnreadNotifications, refreshUser, logout, toast }}
+    >
+      {children}
+      {/* Toast stack */}
+      <div className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 pointer-events-none">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className="pointer-events-auto border-2 border-ink rounded-xl px-4 py-2.5 font-semibold text-sm shadow-brut"
+            style={{
+              background:
+                t.tone === "error" ? "#C2104F" : t.tone === "info" ? "#FFC93C" : "#FFFFFF",
+              color: t.tone === "error" ? "#FFFFFF" : "#14120F",
+            }}
+          >
+            {t.message}
+          </div>
+        ))}
+      </div>
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  return useContext(AuthContext);
+}

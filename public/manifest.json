@@ -1,0 +1,17 @@
+{
+  "name": "Ahluu Bi — AhluuDev",
+  "short_name": "Ahluu Bi",
+  "description": "Plateforme collaborative interne du groupe AhluuDev",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF7F0",
+  "theme_color": "#14120F",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,629 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =========================================================
+// ORGANISATION : Pôles, Équipes permanentes, Utilisateurs
+// =========================================================
+
+model Pole {
+  id          String   @id @default(cuid())
+  slug        String   @unique // "dev", "audiovisuel"
+  name        String   // "Développement", "Audiovisuel"
+  color       String   // "#2F5BFF", "#FF6A1A"
+  softBg      String   // "#DDE5FF", "#FFDFC7"
+  description String   @default("")
+  createdAt   DateTime @default(now())
+
+  teams         Team[]
+  users         User[]
+  invitations   Invitation[]
+  channels      Channel[]
+  ideas         Idea[]
+  announcements Announcement[]
+  events        CalendarEvent[]
+}
+
+model Team {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String   @default("")
+  poleId      String
+  pole        Pole     @relation(fields: [poleId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+
+  members   UserTeam[]
+  channels  Channel[]
+  resources Resource[]
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  passwordHash       String
+  fullName           String
+  pseudo             String    @unique
+  avatarUrl          String?
+  avatarColor        String    @default("#FFC93C")
+  bio                String    @default("")
+  skills             String    @default("[]") // JSON string[]
+  githubUrl          String?
+  portfolioUrl       String?
+  youtubeUrl         String?
+  otherLinks         String    @default("[]") // JSON {label,url}[]
+  role               String    @default("MEMBRE") // ADMIN | COORDINATEUR | MEMBRE
+  status             String    @default("ACTIF") // ACTIF | SUSPENDU
+  isCommunityManager Boolean   @default(false)
+  isClientManager    Boolean   @default(false)
+  poleId             String?
+  pole               Pole?     @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  lastSeenAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  teams               UserTeam[]
+  sessions            Session[]
+  sentInvitations     Invitation[]          @relation("InvitedBy")
+  ledProjects         Project[]             @relation("ProjectLead")
+  createdProjects     Project[]             @relation("ProjectCreator")
+  projectMemberships  ProjectMember[]
+  assignedTasks       Task[]                @relation("TaskAssignee")
+  createdTasks        Task[]                @relation("TaskCreator")
+  comments            Comment[]
+  videoReviews        VideoReview[]
+  channelMemberships  ChannelMember[]
+  messages            Message[]
+  messageReactions    MessageReaction[]
+  announcements       Announcement[]
+  notifications       Notification[]
+  activityLogs        ActivityLog[]
+  resources           Resource[]
+  favoriteResources   ResourceFavorite[]
+  ideas               Idea[]
+  ideaVotes           IdeaVote[]
+  createdEvents       CalendarEvent[]
+  createdHackathons   Hackathon[]
+  captainedTeams      HackathonTeam[]
+  hackathonMembers    HackathonMember[]
+  socialAccounts      SocialAccount[]
+  socialPosts         SocialPost[]
+  assignedClients     Client[]
+  clientInteractions  ClientInteraction[]
+}
+
+model UserTeam {
+  userId   String
+  teamId   String
+  joinedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@id([userId, teamId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Invitation {
+  id                 String    @id @default(cuid())
+  email              String
+  token              String    @unique
+  fullName           String
+  role               String    @default("MEMBRE")
+  poleId             String?
+  pole               Pole?     @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  teamIds            String    @default("[]") // JSON string[]
+  isCommunityManager Boolean   @default(false)
+  isClientManager    Boolean   @default(false)
+  invitedById        String
+  invitedBy          User      @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: Cascade)
+  expiresAt          DateTime
+  acceptedAt         DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([email])
+}
+
+// =========================================================
+// PROJETS, PHASES, PRODUCTION VIDÉO, TÂCHES
+// =========================================================
+
+model Project {
+  id                    String    @id @default(cuid())
+  slug                  String    @unique
+  name                  String
+  description           String    @default("")
+  objectives            String    @default("")
+  category              String    @default("DEVELOPPEMENT") // DEVELOPPEMENT | AUDIOVISUEL | CLIENT | INTERNE
+  status                String    @default("EN_COURS") // EN_PREPARATION | EN_COURS | EN_REVISION | DEPLOIEMENT | TERMINE | CLOTURE
+  coverUrl              String?
+  githubUrl             String?
+  externalLinks         String    @default("[]") // JSON {label,url}[]
+  startDate             DateTime?
+  dueDate               DateTime?
+  leadId                String
+  lead                  User      @relation("ProjectLead", fields: [leadId], references: [id])
+  createdById           String
+  createdBy             User      @relation("ProjectCreator", fields: [createdById], references: [id])
+  clientId              String?
+  client                Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  originIdeaId          String?   @unique
+  originIdea            Idea?     @relation(fields: [originIdeaId], references: [id], onDelete: SetNull)
+  originHackathonTeamId String?   @unique
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  members         ProjectMember[]
+  phases          ProjectPhase[]
+  tasks           Task[]
+  resources       Resource[]
+  channel         Channel?
+  videoProduction VideoProduction?
+  activityLogs    ActivityLog[]
+  events          CalendarEvent[]
+}
+
+model ProjectMember {
+  projectId   String
+  userId      String
+  projectRole String   @default("COLLABORATEUR") // SCRUM_MASTER | CHEF_VIDEO | RESPONSABLE | COLLABORATEUR | OBSERVATEUR
+  joinedAt    DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+}
+
+model ProjectPhase {
+  id        String    @id @default(cuid())
+  projectId String
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  type      String    @default("REALISATION") // REALISATION | DEPLOIEMENT
+  status    String    @default("A_FAIRE") // A_FAIRE | EN_COURS | TERMINEE
+  dueDate   DateTime?
+  order     Int       @default(0)
+  createdAt DateTime  @default(now())
+}
+
+model VideoProduction {
+  id             String    @id @default(cuid())
+  projectId      String    @unique
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  synopsis       String    @default("")
+  stage          String    @default("IDEE") // IDEE | PREPARATION | TOURNAGE | MONTAGE | RELECTURE | VALIDEE | PUBLIEE
+  driveFolderUrl String?
+  publishDate    DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  reviews VideoReview[]
+}
+
+model VideoReview {
+  id           String          @id @default(cuid())
+  productionId String
+  production   VideoProduction @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  authorId     String
+  author       User            @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  status       String          @default("COMMENTAIRE") // VALIDE | A_CORRIGER | COMMENTAIRE
+  comment      String
+  createdAt    DateTime        @default(now())
+}
+
+model Task {
+  id              String         @id @default(cuid())
+  projectId       String?
+  project         Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  hackathonTeamId String?
+  hackathonTeam   HackathonTeam? @relation(fields: [hackathonTeamId], references: [id], onDelete: Cascade)
+  title           String
+  description     String         @default("")
+  status          String         @default("A_FAIRE") // A_FAIRE | EN_COURS | EN_REVISION | TERMINEE
+  priority        String         @default("MOYENNE") // HAUTE | MOYENNE | BASSE
+  assigneeId      String?
+  assignee        User?          @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  creatorId       String
+  creator         User           @relation("TaskCreator", fields: [creatorId], references: [id])
+  dueDate         DateTime?
+  order           Int            @default(0)
+  completedAt     DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([projectId])
+  @@index([assigneeId])
+  @@index([status])
+}
+
+model Comment {
+  id         String   @id @default(cuid())
+  targetType String   // TASK | RESOURCE | IDEA
+  targetId   String
+  authorId   String
+  author     User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  content    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([targetType, targetId])
+}
+
+// =========================================================
+// MESSAGERIE, ANNONCES, NOTIFICATIONS, AUDIT
+// =========================================================
+
+model Channel {
+  id              String         @id @default(cuid())
+  slug            String         @unique
+  name            String
+  description     String         @default("")
+  type            String         @default("GENERAL") // GENERAL | POLE | TEAM | PROJECT | HACKATHON | DM
+  isPrivate       Boolean        @default(false)
+  poleId          String?
+  pole            Pole?          @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  teamId          String?
+  team            Team?          @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  projectId       String?        @unique
+  project         Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  hackathonTeamId String?        @unique
+  hackathonTeam   HackathonTeam? @relation(fields: [hackathonTeamId], references: [id], onDelete: Cascade)
+  createdAt       DateTime       @default(now())
+
+  members  ChannelMember[]
+  messages Message[]
+}
+
+model ChannelMember {
+  channelId  String
+  userId     String
+  lastReadAt DateTime @default(now())
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([channelId, userId])
+}
+
+model Message {
+  id          String    @id @default(cuid())
+  channelId   String
+  channel     Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  content     String
+  replyToId   String?
+  replyTo     Message?  @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies     Message[] @relation("MessageReplies")
+  attachments String    @default("[]") // JSON {name,url,mimeType,size}[]
+  isPinned    Boolean   @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  reactions MessageReaction[]
+
+  @@index([channelId, createdAt])
+}
+
+model MessageReaction {
+  id        String   @id @default(cuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId, emoji])
+}
+
+model Announcement {
+  id        String   @id @default(cuid())
+  title     String
+  content   String
+  poleId    String?
+  pole      Pole?    @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  isPinned  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   // TASK_ASSIGNED | MENTION | COMMENT | IDEA_VALIDATED | PROJECT_INVITE | ANNOUNCEMENT | HACKATHON_REQUEST | SYSTEM
+  title     String
+  content   String
+  linkUrl   String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId  String?
+  project    Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  action     String
+  entityType String
+  entityId   String?
+  details    String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([projectId, createdAt])
+}
+
+// =========================================================
+// BIBLIOTHÈQUE DE RESSOURCES
+// =========================================================
+
+model Resource {
+  id              String         @id @default(cuid())
+  title           String
+  description     String         @default("")
+  type            String         @default("URL") // FILE | DRIVE_LINK | URL | TUTORIAL | TEMPLATE | NOTE
+  category        String         @default("Général")
+  tags            String         @default("[]") // JSON string[]
+  fileUrl         String?
+  fileName        String?
+  fileSize        Int?
+  mimeType        String?
+  externalUrl     String?
+  noteContent     String?
+  teamId          String?
+  team            Team?          @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  projectId       String?
+  project         Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  hackathonTeamId String?
+  hackathonTeam   HackathonTeam? @relation(fields: [hackathonTeamId], references: [id], onDelete: Cascade)
+  authorId        String
+  author          User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  isPublicToGroup Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  favorites ResourceFavorite[]
+
+  @@index([projectId])
+  @@index([category])
+}
+
+model ResourceFavorite {
+  userId     String
+  resourceId String
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@id([userId, resourceId])
+}
+
+// =========================================================
+// BOÎTE À IDÉES & CALENDRIER
+// =========================================================
+
+model Idea {
+  id          String   @id @default(cuid())
+  title       String
+  description String
+  poleId      String?
+  pole        Pole?    @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  status      String   @default("OUVERTE") // OUVERTE | RETENUE | REFUSEE | TRANSFORMEE
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  votes   IdeaVote[]
+  project Project?
+}
+
+model IdeaVote {
+  ideaId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([ideaId, userId])
+}
+
+model CalendarEvent {
+  id          String    @id @default(cuid())
+  title       String
+  description String    @default("")
+  type        String    @default("REUNION") // REUNION | DEADLINE | PUBLICATION | SPRINT_REVIEW | HACKATHON | AUTRE
+  startAt     DateTime
+  endAt       DateTime?
+  poleId      String?
+  pole        Pole?     @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  projectId   String?
+  project     Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdById String
+  createdBy   User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+}
+
+// =========================================================
+// ESPACE HACKATHON
+// =========================================================
+
+model Hackathon {
+  id                   String   @id @default(cuid())
+  name                 String
+  theme                String
+  description          String   @default("")
+  rules                String   @default("")
+  resources            String   @default("[]") // JSON {label,url}[]
+  officialUrl          String?
+  startDate            DateTime
+  endDate              DateTime
+  registrationDeadline DateTime
+  minTeamSize          Int      @default(2)
+  maxTeamSize          Int      @default(5)
+  status               String   @default("OUVERT") // OUVERT | EN_COURS | TERMINE | ARCHIVE
+  createdById          String
+  createdBy            User     @relation(fields: [createdById], references: [id])
+  createdAt            DateTime @default(now())
+
+  teams   HackathonTeam[]
+  members HackathonMember[]
+}
+
+model HackathonTeam {
+  id            String    @id @default(cuid())
+  hackathonId   String
+  hackathon     Hackathon @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+  name          String
+  description   String    @default("")
+  neededSkills  String    @default("[]") // JSON string[]
+  captainId     String
+  captain       User      @relation(fields: [captainId], references: [id])
+  githubUrl     String?
+  driveUrl      String?
+  designUrl     String?
+  checklist     String    @default("[]") // JSON {id,label,done}[]
+  resultRank    String?
+  projectLink   String?
+  retrospective String?
+  createdAt     DateTime  @default(now())
+
+  members   HackathonMember[]
+  tasks     Task[]
+  resources Resource[]
+  channel   Channel?
+}
+
+model HackathonMember {
+  id          String        @id @default(cuid())
+  hackathonId String
+  hackathon   Hackathon     @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+  teamId      String
+  team        HackathonTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventRole   String        @default("")
+  status      String        @default("DEMANDE") // DEMANDE | INVITE | ACCEPTE | REFUSE
+  createdAt   DateTime      @default(now())
+
+  @@unique([hackathonId, userId])
+}
+
+// =========================================================
+// ESPACE COMMUNITY MANAGEMENT (Réservé CM + Admin)
+// =========================================================
+
+model SocialAccount {
+  id             String   @id @default(cuid())
+  platform       String   // INSTAGRAM | TIKTOK | YOUTUBE | LINKEDIN | X_TWITTER | FACEBOOK | GITHUB
+  handle         String
+  displayName    String
+  url            String?
+  followersCount Int      @default(0)
+  engagementRate Float    @default(0)
+  status         String   @default("ACTIF") // ACTIF | PAUSE
+  notes          String   @default("")
+  ownerId        String?
+  owner          User?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+
+  posts SocialPost[]
+}
+
+model SocialPost {
+  id            String        @id @default(cuid())
+  accountId     String
+  account       SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title         String
+  content       String
+  mediaUrl      String?
+  status        String        @default("BROUILLON") // IDEE | BROUILLON | PLANIFIE | PUBLIE
+  scheduledAt   DateTime?
+  publishedAt   DateTime?
+  likes         Int           @default(0)
+  commentsCount Int           @default(0)
+  shares        Int           @default(0)
+  views         Int           @default(0)
+  authorId      String
+  author        User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+}
+
+// =========================================================
+// ESPACE CLIENTS (Réservé Chargés des clients + Admin)
+// =========================================================
+
+model Client {
+  id           String   @id @default(cuid())
+  name         String
+  company      String   @default("")
+  email        String?
+  phone        String?
+  address      String   @default("")
+  status       String   @default("PROSPECT") // PROSPECT | ACTIF | ANCIEN
+  needs        String   @default("")
+  notes        String   @default("")
+  assignedToId String?
+  assignedTo   User?    @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  projects     Project[]
+  interactions ClientInteraction[]
+  documents    ClientDocument[]
+}
+
+model ClientInteraction {
+  id         String   @id @default(cuid())
+  clientId   String
+  client     Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  authorId   String
+  author     User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  type       String   @default("NOTE") // APPEL | EMAIL | REUNION | MESSAGE | NOTE
+  summary    String
+  occurredAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+}
+
+model ClientDocument {
+  id        String    @id @default(cuid())
+  clientId  String
+  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  type      String    @default("DEVIS") // PROPOSITION | DEVIS | FACTURE | PAIEMENT | CONTRAT
+  title     String
+  reference String?
+  amount    Float     @default(0)
+  currency  String    @default("XOF")
+  status    String    @default("BROUILLON") // BROUILLON | ENVOYE | ACCEPTE | PAYE | EN_RETARD
+  fileUrl   String?
+  issuedAt  DateTime  @default(now())
+  dueAt     DateTime?
+  createdAt DateTime  @default(now())
+}

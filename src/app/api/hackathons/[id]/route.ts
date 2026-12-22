@@ -1,0 +1,385 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/auth";
+import { createNotification, safeErrorResponse } from "@/lib/services";
+import { slugify } from "@/lib/utils";
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+  const { id } = await context.params;
+
+  const hackathon = await prisma.hackathon.findUnique({
+    where: { id },
+    include: {
+      createdBy: { select: { id: true, fullName: true } },
+      teams: {
+        include: {
+          captain: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+          members: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  fullName: true,
+                  pseudo: true,
+                  avatarColor: true,
+                  skills: true,
+                  pole: { select: { name: true, slug: true } },
+                },
+              },
+            },
+          },
+          tasks: {
+            include: { assignee: { select: { id: true, fullName: true, pseudo: true } } },
+            orderBy: { createdAt: "desc" },
+          },
+          resources: {
+            include: { author: { select: { id: true, fullName: true } } },
+          },
+          channel: { select: { id: true, name: true } },
+        },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+
+  if (!hackathon) return NextResponse.json({ error: "Hackathon introuvable." }, { status: 404 });
+
+  // Active members NOT in any accepted/pending team for this hackathon (CDC FH5)
+  const assignedUserIds = hackathon.teams.flatMap((t) =>
+    t.members.filter((m) => m.status === "ACCEPTE").map((m) => m.userId)
+  );
+  const freeMembers = await prisma.user.findMany({
+    where: {
+      status: "ACTIF",
+      id: { notIn: assignedUserIds },
+    },
+    select: {
+      id: true,
+      fullName: true,
+      pseudo: true,
+      avatarColor: true,
+      skills: true,
+      pole: { select: { name: true, slug: true } },
+    },
+  });
+
+  return NextResponse.json({
+    hackathon: {
+      ...hackathon,
+      resources: (() => {
+        try {
+          return JSON.parse(hackathon.resources || "[]");
+        } catch {
+          return [];
+        }
+      })(),
+      teams: hackathon.teams.map((t) => ({
+        ...t,
+        neededSkills: (() => {
+          try {
+            return JSON.parse(t.neededSkills || "[]");
+          } catch {
+            return [];
+          }
+        })(),
+        checklist: (() => {
+          try {
+            return JSON.parse(t.checklist || "[]");
+          } catch {
+            return [];
+          }
+        })(),
+        members: t.members.map((m) => ({
+          ...m,
+          user: {
+            ...m.user,
+            skills: (() => {
+              try {
+                return JSON.parse(m.user.skills || "[]");
+              } catch {
+                return [];
+              }
+            })(),
+          },
+        })),
+      })),
+    },
+    freeMembers: freeMembers.map((u) => ({
+      ...u,
+      skills: (() => {
+        try {
+          return JSON.parse(u.skills || "[]");
+        } catch {
+          return [];
+        }
+      })(),
+    })),
+  });
+}
+
+// POST: actions inside a hackathon (createTeam, requestJoin, handleMember, updateTeam, promoteToProject)
+export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+  const { id } = await context.params;
+
+  try {
+    const body = await req.json();
+    const { action } = body as { action: string };
+
+    const hackathon = await prisma.hackathon.findUnique({ where: { id } });
+    if (!hackathon) return NextResponse.json({ error: "Hackathon introuvable." }, { status: 404 });
+
+    if (action === "createTeam") {
+      const existing = await prisma.hackathonMember.findUnique({
+        where: { hackathonId_userId: { hackathonId: id, userId: auth.user.id } },
+      });
+      if (existing && existing.status === "ACCEPTE") {
+        return NextResponse.json(
+          { error: "Vous appartenez déjà à une équipe pour ce hackathon." },
+          { status: 400 }
+        );
+      }
+
+      const defaultChecklist = [
+        { id: "c1", label: "Valider l'idée & le problème", done: false },
+        { id: "c2", label: "Choisir les technologies", done: false },
+        { id: "c3", label: "Répartir les tâches", done: false },
+        { id: "c4", label: "Préparer le pitch", done: false },
+        { id: "c5", label: "Enregistrer la démo", done: false },
+      ];
+
+      const team = await prisma.$transaction(async (tx) => {
+        const created = await tx.hackathonTeam.create({
+          data: {
+            hackathonId: id,
+            name: String(body.name || "").trim(),
+            description: String(body.description || "").trim(),
+            neededSkills: JSON.stringify(Array.isArray(body.neededSkills) ? body.neededSkills : []),
+            captainId: auth.user.id,
+            checklist: JSON.stringify(defaultChecklist),
+          },
+        });
+        await tx.hackathonMember.upsert({
+          where: { hackathonId_userId: { hackathonId: id, userId: auth.user.id } },
+          create: {
+            hackathonId: id,
+            teamId: created.id,
+            userId: auth.user.id,
+            eventRole: String(body.eventRole || "Capitaine"),
+            status: "ACCEPTE",
+          },
+          update: {
+            teamId: created.id,
+            eventRole: String(body.eventRole || "Capitaine"),
+            status: "ACCEPTE",
+          },
+        });
+        await tx.channel.create({
+          data: {
+            slug: `hackathon-${created.id}`,
+            name: `Hackathon · ${created.name}`,
+            type: "HACKATHON",
+            isPrivate: true,
+            hackathonTeamId: created.id,
+            members: { create: [{ userId: auth.user.id }] },
+          },
+        });
+        return created;
+      });
+      return NextResponse.json({ team }, { status: 201 });
+    }
+
+    if (action === "requestJoin") {
+      const { teamId, eventRole } = body as { teamId: string; eventRole?: string };
+      const team = await prisma.hackathonTeam.findUnique({
+        where: { id: teamId },
+        include: { members: { where: { status: "ACCEPTE" } } },
+      });
+      if (!team || team.hackathonId !== id) {
+        return NextResponse.json({ error: "Équipe introuvable." }, { status: 404 });
+      }
+      if (team.members.length >= hackathon.maxTeamSize) {
+        return NextResponse.json({ error: "Cette équipe est déjà complète." }, { status: 400 });
+      }
+
+      const existing = await prisma.hackathonMember.findUnique({
+        where: { hackathonId_userId: { hackathonId: id, userId: auth.user.id } },
+      });
+      if (existing && existing.status === "ACCEPTE") {
+        return NextResponse.json(
+          { error: "Un membre ne peut appartenir qu'à une seule équipe par hackathon." },
+          { status: 400 }
+        );
+      }
+
+      await prisma.hackathonMember.upsert({
+        where: { hackathonId_userId: { hackathonId: id, userId: auth.user.id } },
+        create: {
+          hackathonId: id,
+          teamId,
+          userId: auth.user.id,
+          eventRole: eventRole || "Équipier",
+          status: "DEMANDE",
+        },
+        update: {
+          teamId,
+          eventRole: eventRole || "Équipier",
+          status: "DEMANDE",
+        },
+      });
+
+      await createNotification({
+        userId: team.captainId,
+        type: "HACKATHON_REQUEST",
+        title: "Demande d'intégration hackathon",
+        content: `${auth.user.fullName} souhaite rejoindre l'équipe « ${team.name} ».`,
+        linkUrl: `/hackathons/${id}`,
+      });
+
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "handleMember") {
+      const { memberRecordId, decision } = body as {
+        memberRecordId: string;
+        decision: "ACCEPTE" | "REFUSE" | "REMOVE";
+      };
+      const record = await prisma.hackathonMember.findUnique({
+        where: { id: memberRecordId },
+        include: { team: true },
+      });
+      if (!record) return NextResponse.json({ error: "Demande introuvable." }, { status: 404 });
+      if (record.team.captainId !== auth.user.id && auth.user.role !== "ADMIN") {
+        return NextResponse.json({ error: "Seul le capitaine peut gérer les membres." }, { status: 403 });
+      }
+
+      if (decision === "REMOVE" || decision === "REFUSE") {
+        await prisma.hackathonMember.delete({ where: { id: record.id } });
+        const ch = await prisma.channel.findUnique({ where: { hackathonTeamId: record.teamId } });
+        if (ch) {
+          await prisma.channelMember.deleteMany({
+            where: { channelId: ch.id, userId: record.userId },
+          });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      const acceptedCount = await prisma.hackathonMember.count({
+        where: { teamId: record.teamId, status: "ACCEPTE" },
+      });
+      if (acceptedCount >= hackathon.maxTeamSize) {
+        return NextResponse.json({ error: "Taille maximale d'équipe atteinte." }, { status: 400 });
+      }
+
+      await prisma.hackathonMember.update({
+        where: { id: record.id },
+        data: { status: "ACCEPTE" },
+      });
+      const ch = await prisma.channel.findUnique({ where: { hackathonTeamId: record.teamId } });
+      if (ch) {
+        await prisma.channelMember.upsert({
+          where: { channelId_userId: { channelId: ch.id, userId: record.userId } },
+          create: { channelId: ch.id, userId: record.userId },
+          update: {},
+        });
+      }
+      await createNotification({
+        userId: record.userId,
+        type: "SYSTEM",
+        title: "Demande acceptée !",
+        content: `Vous faites maintenant partie de l'équipe « ${record.team.name} ».`,
+        linkUrl: `/hackathons/${id}`,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "updateTeam") {
+      const { teamId, checklist, githubUrl, driveUrl, designUrl, resultRank, projectLink, retrospective } =
+        body;
+      const team = await prisma.hackathonTeam.findUnique({
+        where: { id: teamId },
+        include: { members: { where: { userId: auth.user.id, status: "ACCEPTE" } } },
+      });
+      if (!team) return NextResponse.json({ error: "Équipe introuvable." }, { status: 404 });
+      if (!team.members.length && auth.user.role !== "ADMIN") {
+        return NextResponse.json({ error: "Accès réservé aux membres de l'équipe." }, { status: 403 });
+      }
+      const updated = await prisma.hackathonTeam.update({
+        where: { id: teamId },
+        data: {
+          ...(checklist !== undefined ? { checklist: JSON.stringify(checklist) } : {}),
+          ...(githubUrl !== undefined ? { githubUrl: githubUrl || null } : {}),
+          ...(driveUrl !== undefined ? { driveUrl: driveUrl || null } : {}),
+          ...(designUrl !== undefined ? { designUrl: designUrl || null } : {}),
+          ...(resultRank !== undefined ? { resultRank: resultRank || null } : {}),
+          ...(projectLink !== undefined ? { projectLink: projectLink || null } : {}),
+          ...(retrospective !== undefined ? { retrospective: retrospective || null } : {}),
+        },
+      });
+      return NextResponse.json({ team: updated });
+    }
+
+    if (action === "promoteToProject") {
+      if (auth.user.role !== "ADMIN" && auth.user.role !== "COORDINATEUR") {
+        return NextResponse.json(
+          { error: "Réservé à l'admin ou au coordinateur." },
+          { status: 403 }
+        );
+      }
+      const team = await prisma.hackathonTeam.findUnique({
+        where: { id: body.teamId },
+        include: { members: { where: { status: "ACCEPTE" } } },
+      });
+      if (!team) return NextResponse.json({ error: "Équipe introuvable." }, { status: 404 });
+      const slug = `${slugify(team.name) || "hackathon"}-${Date.now().toString(36)}`;
+      const project = await prisma.$transaction(async (tx) => {
+        const created = await tx.project.create({
+          data: {
+            slug,
+            name: team.name,
+            description: team.description,
+            category: "DEVELOPPEMENT",
+            status: "EN_COURS",
+            githubUrl: team.githubUrl,
+            leadId: team.captainId,
+            createdById: auth.user.id,
+            originHackathonTeamId: team.id,
+            startDate: new Date(),
+            members: {
+              create: team.members.map((m) => ({
+                userId: m.userId,
+                projectRole: m.userId === team.captainId ? "SCRUM_MASTER" : "COLLABORATEUR",
+              })),
+            },
+          },
+        });
+        await tx.channel.create({
+          data: {
+            slug: `projet-${slug}`,
+            name: created.name,
+            type: "PROJECT",
+            isPrivate: true,
+            projectId: created.id,
+            members: { create: team.members.map((m) => ({ userId: m.userId })) },
+          },
+        });
+        return created;
+      });
+      return NextResponse.json({ project }, { status: 201 });
+    }
+
+    return NextResponse.json({ error: "Action inconnue." }, { status: 400 });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}

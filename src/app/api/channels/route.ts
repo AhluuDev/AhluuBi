@@ -1,0 +1,133 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/auth";
+import { safeErrorResponse } from "@/lib/services";
+
+export async function GET() {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+  const userId = auth.user.id;
+  const isAdmin = auth.user.role === "ADMIN";
+
+  const channels = await prisma.channel.findMany({
+    where: {
+      OR: [
+        { type: { in: ["GENERAL", "POLE", "TEAM"] } },
+        ...(isAdmin ? [{ type: "PROJECT" }] : [{ project: { members: { some: { userId } } } }]),
+        { members: { some: { userId } } },
+      ],
+    },
+    include: {
+      pole: { select: { id: true, slug: true, name: true, color: true } },
+      team: { select: { id: true, slug: true, name: true } },
+      project: { select: { id: true, name: true, category: true } },
+      members: {
+        include: {
+          user: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+        },
+      },
+      messages: {
+        where: { deletedAt: null },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        include: { author: { select: { fullName: true, pseudo: true } } },
+      },
+      _count: { select: { messages: true } },
+    },
+    orderBy: [{ type: "asc" }, { name: "asc" }],
+  });
+
+  const formatted = channels.map((ch) => {
+    let displayName = ch.name;
+    let dmPartner = null;
+    if (ch.type === "DM") {
+      const other = ch.members.find((m) => m.userId !== userId)?.user;
+      if (other) {
+        displayName = other.fullName;
+        dmPartner = other;
+      }
+    }
+    return {
+      id: ch.id,
+      slug: ch.slug,
+      name: ch.name,
+      displayName,
+      description: ch.description,
+      type: ch.type,
+      isPrivate: ch.isPrivate,
+      pole: ch.pole,
+      team: ch.team,
+      project: ch.project,
+      dmPartner,
+      lastMessage: ch.messages[0] || null,
+      messageCount: ch._count.messages,
+    };
+  });
+
+  return NextResponse.json({ channels: formatted });
+}
+
+const createChannelSchema = z.object({
+  type: z.enum(["DM", "GENERAL"]).default("DM"),
+  targetUserId: z.string().optional(),
+  name: z.string().min(2).max(60).optional(),
+  description: z.string().max(250).optional(),
+});
+
+// POST: open/create a DM channel with another member, or admin creates a general channel
+export async function POST(req: NextRequest) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await req.json();
+    const parsed = createChannelSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
+    }
+
+    if (parsed.data.type === "DM") {
+      const targetUserId = parsed.data.targetUserId;
+      if (!targetUserId || targetUserId === auth.user.id) {
+        return NextResponse.json({ error: "Destinataire invalide." }, { status: 400 });
+      }
+      const pair = [auth.user.id, targetUserId].sort();
+      const slug = `dm-${pair.join("-")}`;
+
+      let channel = await prisma.channel.findUnique({ where: { slug } });
+      if (!channel) {
+        const target = await prisma.user.findUnique({ where: { id: targetUserId } });
+        if (!target) return NextResponse.json({ error: "Membre introuvable." }, { status: 404 });
+        channel = await prisma.channel.create({
+          data: {
+            slug,
+            name: `${auth.user.fullName.split(" ")[0]} & ${target.fullName.split(" ")[0]}`,
+            type: "DM",
+            isPrivate: true,
+            members: { create: [{ userId: auth.user.id }, { userId: targetUserId }] },
+          },
+        });
+      }
+      return NextResponse.json({ channel }, { status: 201 });
+    }
+
+    if (auth.user.role !== "ADMIN") {
+      return NextResponse.json({ error: "Seul l'administrateur peut créer un canal collectif." }, { status: 403 });
+    }
+    const cleanName = (parsed.data.name || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "-");
+    if (!cleanName) return NextResponse.json({ error: "Nom de canal requis." }, { status: 400 });
+    const channel = await prisma.channel.create({
+      data: {
+        slug: `${cleanName}-${Date.now().toString(36)}`,
+        name: cleanName,
+        description: parsed.data.description || "",
+        type: "GENERAL",
+      },
+    });
+    return NextResponse.json({ channel }, { status: 201 });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
