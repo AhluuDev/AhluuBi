@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   ExternalLink,
@@ -124,6 +124,7 @@ export function CommunityClient() {
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [syncErrors, setSyncErrors] = useState<Record<string, string>>({});
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const autoSyncedIdsRef = useRef<Set<string>>(new Set());
   const [postForm, setPostForm] = useState({
     accountId: cached?.accounts?.[0]?.id || "",
     title: "",
@@ -162,6 +163,40 @@ export function CommunityClient() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // One-shot background sync for accounts still at 0 followers with a supported URL
+  useEffect(() => {
+    const pending = accounts.filter(
+      (a) =>
+        a.url &&
+        a.followersCount === 0 &&
+        isPlatformAutoSyncSupported(a.platform) &&
+        !autoSyncedIdsRef.current.has(a.id)
+    );
+    if (!pending.length) return;
+    pending.forEach((acc) => {
+      autoSyncedIdsRef.current.add(acc.id);
+      (async () => {
+        setRefreshingId(acc.id);
+        try {
+          const res = await fetch("/api/community", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind: "account", id: acc.id, refreshStats: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.sync?.synced && typeof data.account?.followersCount === "number") {
+            invalidateCached("community");
+            await load();
+          } else if (data.sync?.reason) {
+            setSyncErrors((prev) => ({ ...prev, [acc.id]: data.sync.reason }));
+          }
+        } finally {
+          setRefreshingId((cur) => (cur === acc.id ? null : cur));
+        }
+      })();
+    });
+  }, [accounts, load]);
 
   async function createPost(e: React.FormEvent) {
     e.preventDefault();
@@ -625,7 +660,7 @@ export function CommunityClient() {
         subtitle={
           editingAccount
             ? "Mettez à jour l’URL, le nom ou le nombre d’abonnés."
-            : "Collez simplement l’URL du profil : la plateforme, le handle et les abonnés sont récupérés automatiquement (sauf X / Twitter)."
+            : "Collez simplement l’URL du profil."
         }
       >
         <form onSubmit={saveAccount} className="space-y-4">
@@ -638,22 +673,6 @@ export function CommunityClient() {
               onChange={(e) => handleUrlChange(e.target.value)}
               placeholder="https://www.instagram.com/ahluu_dev ou https://github.com/AhluuDev"
             />
-            {(() => {
-              const detected = accForm.url.trim() ? parseSocialUrl(accForm.url) : null;
-              if (!detected) return null;
-              const auto = isPlatformAutoSyncSupported(detected.platform);
-              return (
-                <p
-                  className={`mt-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border-2 border-ink ${
-                    auto ? "bg-[#DFF8EC] text-ink" : "bg-yel text-ink"
-                  }`}
-                >
-                  {auto
-                    ? `${SOCIAL_PLATFORM_LABELS[detected.platform]} détecté (${detected.handle}) — abonnés récupérés automatiquement si le champ Abonnés reste vide.`
-                    : `${SOCIAL_PLATFORM_LABELS[detected.platform]} détecté (${detected.handle}) — X ne publie pas le compteur sans API officielle : saisissez le nombre d’abonnés manuellement.`}
-                </p>
-              );
-            })()}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
