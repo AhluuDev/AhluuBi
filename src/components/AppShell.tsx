@@ -23,7 +23,6 @@ import {
   Search,
   Bell,
   ChevronLeft,
-  ChevronRight,
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { AhluuLogo, Avatar, Modal, PageLoader } from "./Brand";
@@ -42,9 +41,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [hoveredTip, setHoveredTip] = useState<{ label: string; top: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
+  const asideRef = React.useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     try {
@@ -57,6 +58,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   function toggleCollapsed() {
+    setHoveredTip(null);
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -66,6 +68,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
       return next;
     });
+  }
+
+  function showTip(e: React.MouseEvent<HTMLElement>, label: string, isCompact: boolean) {
+    if (!isCompact || !asideRef.current) return;
+    const itemRect = e.currentTarget.getBoundingClientRect();
+    const asideRect = asideRef.current.getBoundingClientRect();
+    setHoveredTip({
+      label,
+      top: itemRect.top - asideRect.top + itemRect.height / 2,
+    });
+  }
+
+  function hideTip() {
+    setHoveredTip(null);
   }
 
   useEffect(() => {
@@ -130,16 +146,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string, exact?: boolean) =>
     exact ? pathname === href : pathname?.startsWith(href);
 
+  const renderNavItem = (
+    href: string,
+    label: string,
+    Icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>,
+    isCompact: boolean,
+    exact?: boolean
+  ) => (
+    <Link
+      key={href}
+      href={href}
+      aria-label={isCompact ? label : undefined}
+      onMouseEnter={(e) => showTip(e, label, isCompact)}
+      onMouseLeave={hideTip}
+      onFocus={(e) => {
+        if (!isCompact || !asideRef.current) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const a = asideRef.current.getBoundingClientRect();
+        setHoveredTip({ label, top: r.top - a.top + r.height / 2 });
+      }}
+      onBlur={hideTip}
+      className={`brut-nav ${
+        isCompact ? "w-[42px] h-[42px] mx-auto justify-center !p-0" : ""
+      } ${isActive(href, exact) ? "brut-nav-on" : ""}`}
+    >
+      <Icon size={18} strokeWidth={1.9} className="flex-none" />
+      {!isCompact && <span className="truncate">{label}</span>}
+    </Link>
+  );
+
   const renderSidebarContent = (isCompact: boolean) => (
     <div className="flex flex-col h-full">
       <Link
         href="/"
-        title="Ahluu Bi"
+        aria-label="Ahluu Bi"
+        onMouseEnter={(e) => showTip(e, "Ahluu Bi", isCompact)}
+        onMouseLeave={hideTip}
         className={`flex items-center gap-2.5 pb-5 pt-0.5 ${
           isCompact ? "justify-center px-0" : "px-2"
         }`}
       >
-        <AhluuLogo size={isCompact ? 34 : 38} />
+        <AhluuLogo size={36} />
         {!isCompact && (
           <div className="min-w-0">
             <p className="brand text-[19px] font-bold leading-[1.1] tracking-[-0.01em] truncate">
@@ -150,96 +197,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </Link>
 
-      <nav className="flex flex-col gap-0.5 flex-1 overflow-y-auto pr-0.5">
-        {mainNav.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={isCompact ? item.label : undefined}
-              aria-label={isCompact ? item.label : undefined}
-              className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
-                isActive(item.href, item.exact) ? "brut-nav-on" : ""
-              }`}
-            >
-              <Icon size={18} strokeWidth={1.9} className="flex-none" />
-              {!isCompact && <span className="truncate">{item.label}</span>}
-            </Link>
-          );
-        })}
+      <nav
+        onScroll={hideTip}
+        className="flex flex-col gap-1 flex-1 overflow-y-auto no-scrollbar py-0.5"
+      >
+        {mainNav.map((item) =>
+          renderNavItem(item.href, item.label, item.icon, isCompact, item.exact)
+        )}
 
         {isCompact ? (
-          <div className="my-3 mx-2 border-t-2 border-line" />
+          <div className="my-2.5 mx-2 border-t-2 border-line" />
         ) : (
           <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">Collectif</p>
         )}
-        {extraNav.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={isCompact ? item.label : undefined}
-              aria-label={isCompact ? item.label : undefined}
-              className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
-                isActive(item.href) ? "brut-nav-on" : ""
-              }`}
-            >
-              <Icon size={18} strokeWidth={1.9} className="flex-none" />
-              {!isCompact && <span className="truncate">{item.label}</span>}
-            </Link>
-          );
-        })}
+        {extraNav.map((item) => renderNavItem(item.href, item.label, item.icon, isCompact))}
 
         {(canAccessCommunity || canAccessClients || isAdmin) && (
           <>
             {isCompact ? (
-              <div className="my-3 mx-2 border-t-2 border-line" />
+              <div className="my-2.5 mx-2 border-t-2 border-line" />
             ) : (
               <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">
                 Espaces réservés
               </p>
             )}
-            {canAccessCommunity && (
-              <Link
-                href="/community"
-                title={isCompact ? "Community Management" : undefined}
-                aria-label={isCompact ? "Community Management" : undefined}
-                className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
-                  isActive("/community") ? "brut-nav-on" : ""
-                }`}
-              >
-                <Megaphone size={18} strokeWidth={1.9} className="flex-none" />
-                {!isCompact && <span className="truncate">Community Management</span>}
-              </Link>
-            )}
-            {canAccessClients && (
-              <Link
-                href="/clients"
-                title={isCompact ? "Clients" : undefined}
-                aria-label={isCompact ? "Clients" : undefined}
-                className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
-                  isActive("/clients") ? "brut-nav-on" : ""
-                }`}
-              >
-                <Briefcase size={18} strokeWidth={1.9} className="flex-none" />
-                {!isCompact && <span className="truncate">Clients</span>}
-              </Link>
-            )}
-            {isAdmin && (
-              <Link
-                href="/admin"
-                title={isCompact ? "Administration" : undefined}
-                aria-label={isCompact ? "Administration" : undefined}
-                className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
-                  isActive("/admin") ? "brut-nav-on" : ""
-                }`}
-              >
-                <Shield size={18} strokeWidth={1.9} className="flex-none" />
-                {!isCompact && <span className="truncate">Administration</span>}
-              </Link>
-            )}
+            {canAccessCommunity &&
+              renderNavItem("/community", "Community Management", Megaphone, isCompact)}
+            {canAccessClients && renderNavItem("/clients", "Clients", Briefcase, isCompact)}
+            {isAdmin && renderNavItem("/admin", "Administration", Shield, isCompact)}
           </>
         )}
       </nav>
@@ -252,7 +237,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <Link
           href="/profile"
-          title={isCompact ? `${user.fullName} (@${user.pseudo})` : undefined}
+          aria-label="Mon profil"
+          onMouseEnter={(e) => showTip(e, `${user.fullName} (@${user.pseudo})`, isCompact)}
+          onMouseLeave={hideTip}
           className={`flex items-center gap-2.5 min-w-0 hover:opacity-80 ${
             isCompact ? "justify-center" : ""
           }`}
@@ -268,8 +255,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <button
           type="button"
           onClick={logout}
-          title="Déconnexion"
           aria-label="Déconnexion"
+          onMouseEnter={(e) => showTip(e, "Déconnexion", isCompact)}
+          onMouseLeave={hideTip}
           className="p-2 rounded-lg hover:bg-tint text-mute hover:text-ink transition-colors"
         >
           <LogOut size={17} />
@@ -280,27 +268,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen w-full flex bg-bg">
-      {/* Desktop Sidebar — collapsible between 240px and 76px */}
+      {/* Desktop Sidebar — collapsible between 240px and 72px with steady icons & instant tooltips */}
       <aside
-        className={`hidden lg:flex flex-none bg-side border-r-2 border-ink py-5 flex-col sticky top-0 h-screen transition-[width,padding] duration-200 ease-out ${
-          collapsed ? "w-[76px] px-2" : "w-[240px] px-3.5"
+        ref={asideRef}
+        onMouseLeave={hideTip}
+        className={`hidden lg:flex flex-none bg-side border-r-2 border-ink px-3 py-5 flex-col sticky top-0 h-screen transition-[width] duration-150 ease-out ${
+          collapsed ? "w-[72px]" : "w-[240px]"
         }`}
       >
         <button
           type="button"
           onClick={toggleCollapsed}
-          title={collapsed ? "Déplier la barre latérale" : "Réduire la barre latérale"}
           aria-label={collapsed ? "Déplier la barre latérale" : "Réduire la barre latérale"}
           aria-expanded={!collapsed}
           className="absolute -right-[13px] top-7 z-30 inline-flex items-center justify-center w-[26px] h-[26px] rounded-full border-2 border-ink bg-white hover:bg-yel shadow-brut-sm transition-colors"
         >
-          {collapsed ? (
-            <ChevronRight size={14} strokeWidth={2.5} />
-          ) : (
-            <ChevronLeft size={14} strokeWidth={2.5} />
-          )}
+          <ChevronLeft
+            size={14}
+            strokeWidth={2.5}
+            className={`transition-transform duration-150 ease-out ${
+              collapsed ? "rotate-180" : ""
+            }`}
+          />
         </button>
         {renderSidebarContent(collapsed)}
+
+        {/* Instant unclipped tooltip floating outside scrollable nav */}
+        {collapsed && hoveredTip && (
+          <div
+            role="tooltip"
+            style={{ top: hoveredTip.top }}
+            className="pointer-events-none absolute left-[76px] -translate-y-1/2 z-50 whitespace-nowrap bg-ink text-[#FFF8F0] text-xs font-bold px-2.5 py-1.5 rounded-lg border-2 border-ink shadow-brut-sm"
+          >
+            {hoveredTip.label}
+          </div>
+        )}
       </aside>
 
       {/* Mobile top bar */}
