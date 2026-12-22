@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "regions": ["dub1"],
   "buildCommand": "prisma generate --schema=prisma/schema.postgresql.prisma && next build",
   "installCommand": "npm install"
 }

@@ -243,9 +243,8 @@ export function AdminClient() {
   }, []);
 
   useEffect(() => {
-    if (user?.role === "ADMIN") load();
-    else if (user) setLoading(false);
-  }, [user, load]);
+    load();
+  }, [load]);
 
   async function sendInvite(e: React.FormEvent) {
     e.preventDefault();

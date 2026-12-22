@@ -99,23 +99,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user, isPublic, router]);
 
-  // Listen to real-time notification SSE events when authenticated
+  // Lightweight periodic notification count refresh (avoids holding an open SSE slot on every page on serverless)
   useEffect(() => {
     if (!user) return;
-    const es = new EventSource("/api/messages/stream");
-    es.onmessage = (ev) => {
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
       try {
-        const data = JSON.parse(ev.data);
-        if (data.type === "notification:new") {
-          setUnreadNotifications((c) => c + 1);
-          toast(data.payload?.title || "Nouvelle notification", "info");
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.unreadNotifications === "number") {
+            setUnreadNotifications(data.unreadNotifications);
+          }
         }
       } catch {
-        // ignore heartbeat
+        // ignore transient network errors
       }
-    };
-    return () => es.close();
-  }, [user, toast]);
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [user]);
 
   const logout = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" });

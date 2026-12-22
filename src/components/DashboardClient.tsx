@@ -92,8 +92,8 @@ export function DashboardClient() {
   }, [setUnreadNotifications]);
 
   useEffect(() => {
-    if (user) loadDashboard();
-  }, [user, loadDashboard]);
+    loadDashboard();
+  }, [loadDashboard]);
 
   async function toggleTask(task: DashboardTask) {
     const nextStatus = task.status === "TERMINEE" ? "A_FAIRE" : "TERMINEE";
