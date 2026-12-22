@@ -135,7 +135,7 @@ export default function HackathonDetailPage() {
     }
   }
 
-  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1160px] mx-auto"><ListSkeleton /></div></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 w-full"><ListSkeleton /></div></AppShell>;
   if (!hackathon) {
     return (
       <AppShell>
@@ -151,7 +151,7 @@ export default function HackathonDetailPage() {
 
   return (
     <AppShell>
-      <div className="p-5 sm:p-8 max-w-[1200px] mx-auto space-y-7">
+      <div className="p-5 sm:p-8 w-full space-y-7">
         <div className="space-y-2">
           <Link href="/hackathons" className="inline-flex items-center gap-1.5 text-sm font-semibold text-mute hover:text-ink">
             <ArrowLeft size={15} /> Tous les hackathons

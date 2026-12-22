@@ -95,7 +95,7 @@ export default function TeamsPage() {
 
   return (
     <AppShell>
-      <div className="p-5 sm:p-8 max-w-[1180px] mx-auto space-y-8">
+      <div className="p-5 sm:p-8 w-full space-y-8">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <h1 className="text-[28px] font-bold tracking-[-0.02em]">

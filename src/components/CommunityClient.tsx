@@ -153,7 +153,7 @@ export function CommunityClient() {
     if (res.ok) load();
   }
 
-  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1200px] mx-auto"><CardGridSkeleton /></div></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 w-full"><CardGridSkeleton /></div></AppShell>;
   if (denied) {
     return (
       <AppShell>
@@ -172,7 +172,7 @@ export function CommunityClient() {
 
   return (
     <AppShell>
-      <div className="p-5 sm:p-8 max-w-[1200px] mx-auto space-y-7">
+      <div className="p-5 sm:p-8 w-full space-y-7">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <span className="brut-tag brut-tag-yel text-[11px] mb-1.5">Espace réservé</span>

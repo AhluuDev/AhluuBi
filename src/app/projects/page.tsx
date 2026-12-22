@@ -121,7 +121,7 @@ export default function ProjectsPage() {
 
   return (
     <AppShell>
-      <div className="p-5 sm:p-8 max-w-[1200px] mx-auto space-y-6">
+      <div className="p-5 sm:p-8 w-full space-y-6">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <h1 className="text-[28px] font-bold tracking-[-0.02em]">

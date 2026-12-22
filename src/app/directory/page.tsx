@@ -105,7 +105,7 @@ function DirectoryContent() {
   const allTeams = poles.flatMap((p) => p.teams);
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1200px] mx-auto space-y-6">
+    <div className="p-5 sm:p-8 w-full space-y-6">
       <div>
         <h1 className="text-[28px] font-bold tracking-[-0.02em]">
           Annuaire<span className="text-av">.</span>

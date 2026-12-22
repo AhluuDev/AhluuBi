@@ -321,7 +321,7 @@ export function ProjectDetailClient() {
     }
   }
 
-  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1220px] mx-auto"><ListSkeleton count={6} /></div></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 w-full"><ListSkeleton count={6} /></div></AppShell>;
   if (error || !project) {
     return (
       <AppShell>
@@ -351,7 +351,7 @@ export function ProjectDetailClient() {
 
   return (
     <AppShell>
-      <div className="p-5 sm:p-8 max-w-[1220px] mx-auto space-y-6">
+      <div className="p-5 sm:p-8 w-full space-y-6">
         {/* Top bar */}
         <div className="space-y-3">
           <Link href="/projects" className="inline-flex items-center gap-1.5 text-sm font-semibold text-mute hover:text-ink">
