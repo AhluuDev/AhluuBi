@@ -401,18 +401,10 @@ export function CommunityClient() {
         </div>
 
         {/* KPIs */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="brut-card p-4">
             <p className="text-xs font-bold text-mute uppercase">Abonnés cumulés</p>
             <p className="text-2xl font-bold mt-1">{stats.totalFollowers.toLocaleString("fr-FR")}</p>
-          </div>
-          <div className="brut-card p-4">
-            <p className="text-xs font-bold text-mute uppercase">Vues totales</p>
-            <p className="text-2xl font-bold mt-1">{stats.totalViews.toLocaleString("fr-FR")}</p>
-          </div>
-          <div className="brut-card p-4">
-            <p className="text-xs font-bold text-mute uppercase">Interactions</p>
-            <p className="text-2xl font-bold mt-1">{stats.totalEngagement.toLocaleString("fr-FR")}</p>
           </div>
           <div className="brut-announce !p-4">
             <p className="text-xs font-bold uppercase">Contenus</p>
