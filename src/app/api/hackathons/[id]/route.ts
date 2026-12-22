@@ -57,6 +57,12 @@ export async function GET(
     where: {
       status: "ACTIF",
       id: { notIn: assignedUserIds },
+      NOT: {
+        role: "ADMIN",
+        poleId: null,
+        poles: { none: {} },
+        teams: { none: {} },
+      },
     },
     select: {
       id: true,

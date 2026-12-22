@@ -15,7 +15,10 @@ async function canAccessChannel(userId: string, role: string, channelId: string)
   });
   if (!ch) return null;
   if (ch.type === "GENERAL" || ch.type === "POLE" || ch.type === "TEAM") return ch;
-  if (ch.type === "PROJECT" && (role === "ADMIN" || ch.project?.members.some((m) => m.userId === userId))) {
+  if (
+    (ch.type === "PROJECT" || ch.type === "HACKATHON") &&
+    (role === "ADMIN" || ch.project?.members.some((m) => m.userId === userId))
+  ) {
     return ch;
   }
   if (ch.members.some((m) => m.userId === userId)) return ch;

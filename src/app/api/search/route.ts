@@ -53,6 +53,12 @@ export async function GET(req: NextRequest) {
     prisma.user.findMany({
       where: {
         status: "ACTIF",
+        NOT: {
+          role: "ADMIN",
+          poleId: null,
+          poles: { none: {} },
+          teams: { none: {} },
+        },
         OR: [
           { fullName: { contains: q } },
           { pseudo: { contains: q } },

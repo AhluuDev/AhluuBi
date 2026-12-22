@@ -157,11 +157,11 @@ export function AdminClient() {
       toast("Seules les adresses @gmail.com sont autorisées.", "error");
       return;
     }
-    if (editForm.poleIds.length === 0) {
+    if (editForm.poleIds.length === 0 && editForm.role !== "ADMIN") {
       toast("Sélectionnez au moins un pôle.", "error");
       return;
     }
-    if (editForm.teamIds.length === 0) {
+    if (editForm.teamIds.length === 0 && editForm.role !== "ADMIN") {
       toast("Sélectionnez au moins une équipe permanente.", "error");
       return;
     }
@@ -521,7 +521,7 @@ export function AdminClient() {
                               const nextIds = active
                                 ? memberPoleIds.filter((id) => id !== p.id)
                                 : [...memberPoleIds, p.id];
-                              if (nextIds.length === 0) {
+                              if (nextIds.length === 0 && m.role !== "ADMIN") {
                                 toast("Un membre doit appartenir à au moins un pôle.", "error");
                                 return;
                               }
@@ -548,6 +548,14 @@ export function AdminClient() {
                           })}
                         </div>
                         <div className="flex flex-wrap gap-1">
+                          {m.role === "ADMIN" &&
+                            (!m.poles || m.poles.length === 0) &&
+                            !m.pole &&
+                            m.teams.length === 0 && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border-2 border-ink bg-yel">
+                                Superviseur (masqué)
+                              </span>
+                            )}
                           {m.teams.map((t) => (
                             <span key={t.id} className="text-[11px] font-semibold px-2 py-0.5 rounded-full border border-ink bg-bg">
                               {t.name}
@@ -987,7 +995,14 @@ export function AdminClient() {
           </div>
 
           <div>
-            <label className="block text-sm font-bold mb-1.5">Pôle(s) * (1 ou 2)</label>
+            <label className="block text-sm font-bold mb-1.5">
+              Pôle(s) {editForm.role === "ADMIN" ? "(optionnel)" : "* (1 ou 2)"}
+            </label>
+            {editForm.role === "ADMIN" && (
+              <p className="text-[11px] text-mute mb-1.5">
+                Laissez 0 pôle et 0 équipe pour un compte Administrateur Superviseur (accès total, masqué de l’annuaire, des mentions @ et des hackathons).
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {poles.map((p) => {
                 const selected = editForm.poleIds.includes(p.id);
@@ -1021,7 +1036,9 @@ export function AdminClient() {
           </div>
 
           <div>
-            <label className="block text-sm font-bold mb-1.5">Équipe(s) permanente(s) *</label>
+            <label className="block text-sm font-bold mb-1.5">
+              Équipe(s) permanente(s) {editForm.role === "ADMIN" ? "(optionnel)" : "*"}
+            </label>
             <div className="flex flex-wrap gap-2">
               {allTeams.map((t) => {
                 const selected = editForm.teamIds.includes(t.id);

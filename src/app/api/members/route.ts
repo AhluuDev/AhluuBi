@@ -20,7 +20,18 @@ export async function GET(req: NextRequest) {
 
   const users = await prisma.user.findMany({
     where: {
-      ...(includeSuspended ? {} : { status: "ACTIF" }),
+      ...(includeSuspended
+        ? {}
+        : {
+            status: "ACTIF",
+            // Hide pure supervisor Admins (no pole, no team) from directory & @mentions
+            NOT: {
+              role: "ADMIN",
+              poleId: null,
+              poles: { none: {} },
+              teams: { none: {} },
+            },
+          }),
       ...(poleId
         ? {
             OR: [{ poleId }, { poles: { some: { poleId } } }],
@@ -106,10 +117,9 @@ const updateMemberSchema = z.object({
   poleId: z.string().nullable().optional(),
   poleIds: z
     .array(z.string().min(1))
-    .min(1, "Chaque membre doit appartenir à au moins un pôle.")
     .max(2, "Un membre peut appartenir à 2 pôles maximum.")
     .optional(),
-  teamIds: z.array(z.string().min(1)).min(1, "Chaque membre doit appartenir à au moins une équipe.").optional(),
+  teamIds: z.array(z.string().min(1)).optional(),
   isCommunityManager: z.boolean().optional(),
   isClientManager: z.boolean().optional(),
   fullName: z.string().trim().min(2, "Nom complet requis (2 caractères min).").max(80).optional(),
@@ -186,15 +196,24 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Resolve requested teams
+    const effectiveRole = parsed.data.role ?? target.role;
     let nextTeamIds: string[] | undefined = undefined;
     if (parsed.data.teamIds !== undefined) {
       nextTeamIds = Array.from(new Set(parsed.data.teamIds));
-      const validTeams = await prisma.team.findMany({
-        where: { id: { in: nextTeamIds } },
-        select: { id: true },
-      });
-      if (validTeams.length !== nextTeamIds.length) {
-        return NextResponse.json({ error: "Une ou plusieurs équipes sont introuvables." }, { status: 400 });
+      if (nextTeamIds.length === 0 && effectiveRole !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Chaque membre non-administrateur doit appartenir à au moins une équipe." },
+          { status: 400 }
+        );
+      }
+      if (nextTeamIds.length > 0) {
+        const validTeams = await prisma.team.findMany({
+          where: { id: { in: nextTeamIds } },
+          select: { id: true },
+        });
+        if (validTeams.length !== nextTeamIds.length) {
+          return NextResponse.json({ error: "Une ou plusieurs équipes sont introuvables." }, { status: 400 });
+        }
       }
     }
 
@@ -206,15 +225,29 @@ export async function PATCH(req: NextRequest) {
     let nextPoleIds: string[] | undefined = undefined;
     if (parsed.data.poleIds !== undefined) {
       nextPoleIds = Array.from(new Set(parsed.data.poleIds));
-      const validPoles = await prisma.pole.findMany({
-        where: { id: { in: nextPoleIds } },
-        select: { id: true },
-      });
-      if (validPoles.length !== nextPoleIds.length) {
-        return NextResponse.json({ error: "Un ou plusieurs pôles sont introuvables." }, { status: 400 });
+      if (nextPoleIds.length === 0 && effectiveRole !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Un membre non-administrateur doit appartenir à au moins un pôle." },
+          { status: 400 }
+        );
+      }
+      if (nextPoleIds.length > 0) {
+        const validPoles = await prisma.pole.findMany({
+          where: { id: { in: nextPoleIds } },
+          select: { id: true },
+        });
+        if (validPoles.length !== nextPoleIds.length) {
+          return NextResponse.json({ error: "Un ou plusieurs pôles sont introuvables." }, { status: 400 });
+        }
       }
     } else if (parsed.data.poleId !== undefined) {
       nextPoleIds = parsed.data.poleId ? [parsed.data.poleId] : [];
+      if (nextPoleIds.length === 0 && effectiveRole !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Un membre non-administrateur doit appartenir à au moins un pôle." },
+          { status: 400 }
+        );
+      }
     }
 
     const updated = await prisma.$transaction(async (tx) => {

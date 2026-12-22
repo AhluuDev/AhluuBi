@@ -14,7 +14,9 @@ export async function GET() {
     where: {
       OR: [
         { type: { in: ["GENERAL", "POLE", "TEAM"] } },
-        ...(isAdmin ? [{ type: "PROJECT" }] : [{ project: { members: { some: { userId } } } }]),
+        ...(isAdmin
+          ? [{ type: { in: ["PROJECT", "HACKATHON"] } }]
+          : [{ project: { members: { some: { userId } } } }]),
         { members: { some: { userId } } },
       ],
     },
