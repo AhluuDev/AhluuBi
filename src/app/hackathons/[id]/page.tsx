@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, ListSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { formatFullDate } from "@/lib/utils";
 
 interface HackMember {
@@ -70,9 +71,11 @@ export default function HackathonDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { user, toast } = useAuth();
-  const [hackathon, setHackathon] = useState<HackathonDetail | null>(null);
-  const [freeMembers, setFreeMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string; skills: string[]; pole: { name: string } | null; poles?: { id: string; name: string }[] }[]>([]);
-  const [loading, setLoading] = useState(true);
+  type FreeMember = { id: string; fullName: string; pseudo: string; avatarColor: string; skills: string[]; pole: { name: string } | null; poles?: { id: string; name: string }[] };
+  const cachedHackathon = id ? getCached<{ hackathon: HackathonDetail; freeMembers: FreeMember[] }>(`hackathon:${id}`) : null;
+  const [hackathon, setHackathon] = useState<HackathonDetail | null>(cachedHackathon?.hackathon || null);
+  const [freeMembers, setFreeMembers] = useState<FreeMember[]>(cachedHackathon?.freeMembers || []);
+  const [loading, setLoading] = useState(!cachedHackathon);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [teamName, setTeamName] = useState("");
   const [teamDesc, setTeamDesc] = useState("");
@@ -81,9 +84,11 @@ export default function HackathonDetailPage() {
   const [joinRole, setJoinRole] = useState("");
 
   const load = useCallback(async () => {
+    if (!id) return;
     const res = await fetch(`/api/hackathons/${id}`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
+      setCached(`hackathon:${id}`, { hackathon: data.hackathon, freeMembers: data.freeMembers || [] });
       setHackathon(data.hackathon);
       setFreeMembers(data.freeMembers || []);
     }
@@ -91,8 +96,8 @@ export default function HackathonDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    if (user && id) load();
-  }, [user, id, load]);
+    load();
+  }, [load]);
 
   async function act(payload: Record<string, unknown>, okMsg?: string) {
     const res = await fetch(`/api/hackathons/${id}`, {
@@ -130,7 +135,7 @@ export default function HackathonDetailPage() {
     }
   }
 
-  if (loading) return <AppShell><PageLoader /></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1160px] mx-auto"><ListSkeleton /></div></AppShell>;
   if (!hackathon) {
     return (
       <AppShell>

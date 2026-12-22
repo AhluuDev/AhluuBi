@@ -5,8 +5,9 @@ import Link from "next/link";
 import { Search, Bell, Plus, Calendar, Check, Flag } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CategoryTag, DashboardSkeleton, Modal } from "@/components/Brand";
 import { TaskModal } from "@/components/TaskModal";
+import { getCached, setCached } from "@/lib/clientCache";
 import {
   formatDateTime,
   formatDayMonth,
@@ -57,15 +58,28 @@ interface DashboardDiscussion {
   channel: { id: string; name: string };
 }
 
+interface DashboardPayload {
+  tasks: DashboardTask[];
+  pendingTaskCount: number;
+  projects: DashboardProject[];
+  announcement: DashboardAnnouncement | null;
+  upcomingEvents: DashboardEvent[];
+  discussions: DashboardDiscussion[];
+  unreadNotifications?: number;
+}
+
+const DASHBOARD_CACHE_KEY = "dashboard";
+
 export function DashboardClient() {
   const { user, unreadNotifications, setUnreadNotifications, toast } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [tasks, setTasks] = useState<DashboardTask[]>([]);
-  const [pendingTaskCount, setPendingTaskCount] = useState(0);
-  const [projects, setProjects] = useState<DashboardProject[]>([]);
-  const [announcement, setAnnouncement] = useState<DashboardAnnouncement | null>(null);
-  const [events, setEvents] = useState<DashboardEvent[]>([]);
-  const [discussions, setDiscussions] = useState<DashboardDiscussion[]>([]);
+  const cached = getCached<DashboardPayload>(DASHBOARD_CACHE_KEY);
+  const [loading, setLoading] = useState(!cached);
+  const [tasks, setTasks] = useState<DashboardTask[]>(cached?.tasks || []);
+  const [pendingTaskCount, setPendingTaskCount] = useState(cached?.pendingTaskCount || 0);
+  const [projects, setProjects] = useState<DashboardProject[]>(cached?.projects || []);
+  const [announcement, setAnnouncement] = useState<DashboardAnnouncement | null>(cached?.announcement || null);
+  const [events, setEvents] = useState<DashboardEvent[]>(cached?.upcomingEvents || []);
+  const [discussions, setDiscussions] = useState<DashboardDiscussion[]>(cached?.discussions || []);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [announceOpen, setAnnounceOpen] = useState(false);
@@ -76,7 +90,8 @@ export function DashboardClient() {
     try {
       const res = await fetch("/api/dashboard", { cache: "no-store" });
       if (!res.ok) return;
-      const data = await res.json();
+      const data: DashboardPayload = await res.json();
+      setCached(DASHBOARD_CACHE_KEY, data);
       setTasks(data.tasks || []);
       setPendingTaskCount(data.pendingTaskCount || 0);
       setProjects(data.projects || []);
@@ -97,9 +112,11 @@ export function DashboardClient() {
 
   async function toggleTask(task: DashboardTask) {
     const nextStatus = task.status === "TERMINEE" ? "A_FAIRE" : "TERMINEE";
+    const delta = nextStatus === "TERMINEE" ? -1 : 1;
     setTasks((prev) =>
       prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t))
     );
+    setPendingTaskCount((c) => Math.max(0, c + delta));
     const res = await fetch(`/api/tasks/${task.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -142,7 +159,7 @@ export function DashboardClient() {
   return (
     <AppShell>
       {loading ? (
-        <PageLoader />
+        <DashboardSkeleton />
       ) : (
         <div className="w-full min-h-screen flex flex-wrap">
           {/* CENTER MAIN COLUMN — pixel-faithful to Design v2 */}

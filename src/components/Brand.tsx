@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { Flag, X } from "lucide-react";
 import { getInitials, PROJECT_CATEGORY_LABELS, TASK_PRIORITY_LABELS } from "@/lib/utils";
 
@@ -120,6 +120,20 @@ export function Modal({
   maxWidth?: number;
   children: React.ReactNode;
 }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div
@@ -128,7 +142,7 @@ export function Modal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="brut-modal" style={{ maxWidth }}>
+      <div className="brut-modal" style={{ maxWidth }} role="dialog" aria-modal="true">
         <div className="flex items-start justify-between gap-4 mb-5">
           <div>
             <h2 className="text-xl font-bold tracking-tight">{title}</h2>
@@ -159,7 +173,7 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="brut-card-flat p-8 text-center bg-white">
+    <div className="brut-card-flat p-8 text-center bg-white page-enter">
       <h3 className="text-lg font-bold">{title}</h3>
       <p className="text-sm text-mute mt-1.5 max-w-md mx-auto">{description}</p>
       {action && <div className="mt-4">{action}</div>}
@@ -174,6 +188,136 @@ export function PageLoader({ label = "Chargement..." }: { label?: string }) {
         <span className="w-3 h-3 rounded-full bg-av animate-pulse" />
         {label}
       </div>
+    </div>
+  );
+}
+
+export function SkeletonBlock({ className = "" }: { className?: string }) {
+  return <div aria-hidden="true" className={`skeleton-shimmer rounded-xl ${className}`} />;
+}
+
+export function DashboardSkeleton() {
+  return (
+    <div className="w-full min-h-screen flex flex-wrap" aria-busy="true" aria-label="Chargement du tableau de bord">
+      <div className="flex-[1_1_520px] min-w-0 px-5 sm:px-8 py-7 flex flex-col gap-7">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="space-y-2">
+            <SkeletonBlock className="h-8 w-52" />
+            <SkeletonBlock className="h-4 w-64" />
+          </div>
+          <div className="flex gap-3">
+            <SkeletonBlock className="h-11 w-48" />
+            <SkeletonBlock className="h-11 w-11" />
+            <SkeletonBlock className="h-11 w-36" />
+          </div>
+        </div>
+        <div className="space-y-3">
+          <SkeletonBlock className="h-6 w-36" />
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex items-center gap-4 py-3 border-t border-line">
+              <SkeletonBlock className="h-5 w-5 rounded-md" />
+              <div className="flex-1 space-y-1.5">
+                <SkeletonBlock className="h-4 w-2/3" />
+                <SkeletonBlock className="h-3 w-1/3" />
+              </div>
+              <SkeletonBlock className="h-6 w-24 rounded-full" />
+              <SkeletonBlock className="h-4 w-16" />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-3">
+          <SkeletonBlock className="h-6 w-40" />
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-4 py-3 border-t border-line">
+              <div className="flex-1 space-y-1.5">
+                <SkeletonBlock className="h-4 w-1/2" />
+                <SkeletonBlock className="h-5 w-28 rounded-full" />
+              </div>
+              <SkeletonBlock className="h-3 w-28 rounded-full" />
+              <SkeletonBlock className="h-4 w-12" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <aside className="w-full xl:w-[300px] xl:flex-[0_0_300px] border-t-2 xl:border-t-0 xl:border-l-2 border-ink px-6 py-7 flex flex-col gap-7">
+        <SkeletonBlock className="h-32 w-full rounded-2xl border-2 border-ink" />
+        <div className="space-y-3">
+          <SkeletonBlock className="h-5 w-44" />
+          <SkeletonBlock className="h-12 w-full" />
+          <SkeletonBlock className="h-12 w-full" />
+        </div>
+        <div className="space-y-3">
+          <SkeletonBlock className="h-5 w-32" />
+          <SkeletonBlock className="h-10 w-full" />
+          <SkeletonBlock className="h-10 w-full" />
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+export function CardGridSkeleton({ count = 6, cols = "md:grid-cols-2 lg:grid-cols-3" }: { count?: number; cols?: string }) {
+  return (
+    <div className={`grid grid-cols-1 ${cols} gap-5`} aria-busy="true">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="brut-card-flat p-5 bg-white space-y-4">
+          <div className="flex items-center justify-between">
+            <SkeletonBlock className="h-6 w-28 rounded-full" />
+            <SkeletonBlock className="h-5 w-16 rounded-full" />
+          </div>
+          <div className="space-y-2">
+            <SkeletonBlock className="h-5 w-3/4" />
+            <SkeletonBlock className="h-3.5 w-full" />
+            <SkeletonBlock className="h-3.5 w-5/6" />
+          </div>
+          <div className="pt-3 border-t border-line flex items-center justify-between">
+            <SkeletonBlock className="h-6 w-24" />
+            <SkeletonBlock className="h-4 w-16" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ListSkeleton({ count = 5 }: { count?: number }) {
+  return (
+    <div className="space-y-3" aria-busy="true">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="brut-card-flat p-4 bg-white flex items-center gap-3.5">
+          <SkeletonBlock className="h-10 w-10 rounded-xl flex-none" />
+          <div className="flex-1 space-y-2">
+            <SkeletonBlock className="h-4 w-1/2" />
+            <SkeletonBlock className="h-3.5 w-3/4" />
+          </div>
+          <SkeletonBlock className="h-6 w-20 rounded-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function KanbanSkeleton() {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start" aria-busy="true">
+      {[0, 1, 2, 3].map((col) => (
+        <div key={col} className="border-2 border-ink rounded-2xl bg-white p-3.5 min-h-[340px] space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <SkeletonBlock className="h-5 w-28" />
+            <SkeletonBlock className="h-5 w-6 rounded-full" />
+          </div>
+          {[0, 1].map((card) => (
+            <div key={card} className="border-2 border-line rounded-xl bg-bg p-3 space-y-2.5">
+              <SkeletonBlock className="h-4 w-4/5" />
+              <SkeletonBlock className="h-5 w-24 rounded-full" />
+              <div className="flex items-center justify-between pt-1">
+                <SkeletonBlock className="h-6 w-6 rounded-full" />
+                <SkeletonBlock className="h-3.5 w-14" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

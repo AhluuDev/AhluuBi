@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, EmptyState, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CardGridSkeleton, EmptyState, Modal, PageLoader } from "@/components/Brand";
+import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { formatRelative, getGoogleDriveEmbedUrl } from "@/lib/utils";
 
 interface ResourceItem {
@@ -49,12 +50,15 @@ const TYPE_LABELS: Record<string, string> = {
 function ResourcesContent() {
   const { user, toast } = useAuth();
   const searchParams = useSearchParams();
-  const [resources, setResources] = useState<ResourceItem[]>([]);
-  const [loading, setLoading] = useState(true);
   const [q, setQ] = useState(searchParams.get("q") || "");
+  const debouncedQ = useDebouncedValue(q, 220);
   const [type, setType] = useState("");
   const [category, setCategory] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const initialKey = `resources:${searchParams.get("q") ? `q=${encodeURIComponent(searchParams.get("q")!.trim())}` : ""}`;
+  const cached = getCached<ResourceItem[]>(initialKey);
+  const [resources, setResources] = useState<ResourceItem[]>(cached || []);
+  const [loading, setLoading] = useState(!cached);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<ResourceItem | null>(null);
@@ -75,21 +79,30 @@ function ResourcesContent() {
 
   const loadResources = useCallback(async () => {
     const params = new URLSearchParams();
-    if (q.trim()) params.set("q", q.trim());
+    if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
     if (type) params.set("type", type);
     if (category) params.set("category", category);
     if (favoritesOnly) params.set("favorites", "true");
-    const res = await fetch(`/api/resources?${params.toString()}`, { cache: "no-store" });
+    const qs = params.toString();
+    const cacheKey = `resources:${qs}`;
+    const hit = getCached<ResourceItem[]>(cacheKey);
+    if (hit) {
+      setResources(hit);
+      setLoading(false);
+    }
+    const res = await fetch(`/api/resources?${qs}`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      setResources(data.resources || []);
+      const list = data.resources || [];
+      setCached(cacheKey, list);
+      setResources(list);
     }
     setLoading(false);
-  }, [q, type, category, favoritesOnly]);
+  }, [debouncedQ, type, category, favoritesOnly]);
 
   useEffect(() => {
-    if (user) loadResources();
-  }, [user, loadResources]);
+    loadResources();
+  }, [loadResources]);
 
   async function toggleFavorite(id: string) {
     setResources((prev) =>
@@ -242,7 +255,7 @@ function ResourcesContent() {
       </div>
 
       {loading ? (
-        <PageLoader />
+        <CardGridSkeleton />
       ) : resources.length === 0 ? (
         <EmptyState
           title="Aucune ressource trouvée"

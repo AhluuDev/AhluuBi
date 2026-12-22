@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Plus, Trophy, Calendar, Users, ArrowRight } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { EmptyState, Modal, PageLoader } from "@/components/Brand";
+import { CardGridSkeleton, EmptyState, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { formatFullDate } from "@/lib/utils";
 
 interface HackathonItem {
@@ -24,8 +25,9 @@ interface HackathonItem {
 
 export default function HackathonsPage() {
   const { user, toast } = useAuth();
-  const [hackathons, setHackathons] = useState<HackathonItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cached = getCached<HackathonItem[]>("hackathons");
+  const [hackathons, setHackathons] = useState<HackathonItem[]>(cached || []);
+  const [loading, setLoading] = useState(!cached);
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({
     name: "",
@@ -44,14 +46,16 @@ export default function HackathonsPage() {
     const res = await fetch("/api/hackathons", { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      setHackathons(data.hackathons || []);
+      const list = data.hackathons || [];
+      setCached("hackathons", list);
+      setHackathons(list);
     }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    if (user) loadHackathons();
-  }, [user, loadHackathons]);
+    loadHackathons();
+  }, [loadHackathons]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -96,7 +100,7 @@ export default function HackathonsPage() {
         </div>
 
         {loading ? (
-          <PageLoader />
+          <CardGridSkeleton count={4} cols="md:grid-cols-2" />
         ) : hackathons.length === 0 ? (
           <EmptyState
             title="Aucun hackathon programmé"
@@ -108,7 +112,7 @@ export default function HackathonsPage() {
               <Link
                 key={h.id}
                 href={`/hackathons/${h.id}`}
-                className="brut-card p-6 flex flex-col justify-between gap-5 hover:-translate-x-0.5 hover:-translate-y-0.5 transition-transform"
+                className="brut-card brut-card-interactive p-6 flex flex-col justify-between gap-5"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">

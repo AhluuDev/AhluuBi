@@ -5,8 +5,9 @@ import Link from "next/link";
 import { Plus, LayoutGrid, List, Check, Flag, Search, Trash2, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CategoryTag, KanbanSkeleton, Modal } from "@/components/Brand";
 import { TaskModal } from "@/components/TaskModal";
+import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { formatRelative, formatShortDate, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from "@/lib/utils";
 
 interface TaskItem {
@@ -35,16 +36,19 @@ const COLUMNS = [
 ];
 
 export default function TasksPage() {
-  const { user, toast } = useAuth();
-  const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { toast } = useAuth();
+  const initialCache = getCached<TaskItem[]>("tasks:");
+  const [tasks, setTasks] = useState<TaskItem[]>(initialCache || []);
+  const [loading, setLoading] = useState(!initialCache);
   const [view, setView] = useState<"kanban" | "list">("kanban");
   const [onlyMine, setOnlyMine] = useState(false);
   const [priority, setPriority] = useState("");
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 220);
   const [createOpen, setCreateOpen] = useState(false);
   const [defaultStatus, setDefaultStatus] = useState("A_FAIRE");
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
   const [comments, setComments] = useState<CommentItem[]>([]);
@@ -54,18 +58,27 @@ export default function TasksPage() {
     const params = new URLSearchParams();
     if (onlyMine) params.set("assignee", "me");
     if (priority) params.set("priority", priority);
-    if (q.trim()) params.set("q", q.trim());
-    const res = await fetch(`/api/tasks?${params.toString()}`, { cache: "no-store" });
+    if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
+    const qs = params.toString();
+    const cacheKey = `tasks:${qs}`;
+    const hit = getCached<TaskItem[]>(cacheKey);
+    if (hit) {
+      setTasks(hit);
+      setLoading(false);
+    }
+    const res = await fetch(`/api/tasks?${qs}`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      setTasks(data.tasks || []);
+      const list = data.tasks || [];
+      setCached(cacheKey, list);
+      setTasks(list);
     }
     setLoading(false);
-  }, [onlyMine, priority, q]);
+  }, [onlyMine, priority, debouncedQ]);
 
   useEffect(() => {
-    if (user) loadTasks();
-  }, [user, loadTasks]);
+    loadTasks();
+  }, [loadTasks]);
 
   async function openTaskDetail(task: TaskItem) {
     setSelectedTask(task);
@@ -204,22 +217,34 @@ export default function TasksPage() {
         </div>
 
         {loading ? (
-          <PageLoader />
+          <KanbanSkeleton />
         ) : view === "kanban" ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
             {COLUMNS.map((col) => {
               const colTasks = tasks.filter((t) => t.status === col.key);
+              const isDropTarget = dragOverCol === col.key && draggingId !== null;
               return (
                 <div
                   key={col.key}
-                  onDragOver={(e) => e.preventDefault()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragOverCol !== col.key) setDragOverCol(col.key);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDragOverCol((curr) => (curr === col.key ? null : curr));
+                    }
+                  }}
                   onDrop={() => {
+                    setDragOverCol(null);
                     if (draggingId) {
                       moveTask(draggingId, col.key);
                       setDraggingId(null);
                     }
                   }}
-                  className="border-2 border-ink rounded-2xl bg-white p-3.5 min-h-[340px] flex flex-col gap-3"
+                  className={`border-2 border-ink rounded-2xl p-3.5 min-h-[340px] flex flex-col gap-3 transition-[background-color,box-shadow,transform] duration-150 ${
+                    isDropTarget ? "bg-tint/60 shadow-brut -translate-y-0.5" : "bg-white"
+                  }`}
                 >
                   <div className="flex items-center justify-between px-1">
                     <div className="flex items-center gap-2">
@@ -251,8 +276,14 @@ export default function TasksPage() {
                         key={task.id}
                         draggable
                         onDragStart={() => setDraggingId(task.id)}
+                        onDragEnd={() => {
+                          setDraggingId(null);
+                          setDragOverCol(null);
+                        }}
                         onClick={() => openTaskDetail(task)}
-                        className="border-2 border-ink rounded-xl bg-bg p-3 cursor-pointer hover:shadow-brut-sm hover:-translate-y-0.5 transition-all space-y-2.5"
+                        className={`border-2 border-ink rounded-xl bg-bg p-3 cursor-pointer hover:shadow-brut-sm hover:-translate-y-0.5 transition-[transform,box-shadow,opacity] duration-150 space-y-2.5 ${
+                          draggingId === task.id ? "opacity-55 scale-[0.98]" : ""
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <p className="font-semibold text-[14px] leading-snug">{task.title}</p>

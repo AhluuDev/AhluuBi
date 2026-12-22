@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Bell, CheckCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { EmptyState, PageLoader } from "@/components/Brand";
+import { EmptyState, ListSkeleton } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { formatRelative } from "@/lib/utils";
 
 interface NotifItem {
@@ -18,26 +19,37 @@ interface NotifItem {
   createdAt: string;
 }
 
+const NOTIF_CACHE_KEY = "notifications";
+
 export default function NotificationsPage() {
-  const { user, setUnreadNotifications, toast } = useAuth();
-  const [items, setItems] = useState<NotifItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { setUnreadNotifications, toast } = useAuth();
+  const cached = getCached<NotifItem[]>(NOTIF_CACHE_KEY);
+  const [items, setItems] = useState<NotifItem[]>(cached || []);
+  const [loading, setLoading] = useState(!cached);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/notifications", { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      setItems(data.notifications || []);
+      const list = data.notifications || [];
+      setCached(NOTIF_CACHE_KEY, list);
+      setItems(list);
       setUnreadNotifications(data.unreadCount || 0);
     }
     setLoading(false);
   }, [setUnreadNotifications]);
 
   useEffect(() => {
-    if (user) load();
-  }, [user, load]);
+    load();
+  }, [load]);
 
   async function markRead(id: string) {
+    setItems((prev) => {
+      const next = prev.map((n) => (n.id === id ? { ...n, isRead: true } : n));
+      setCached(NOTIF_CACHE_KEY, next);
+      return next;
+    });
+    setUnreadNotifications((c) => Math.max(0, c - 1));
     await fetch("/api/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -47,12 +59,18 @@ export default function NotificationsPage() {
   }
 
   async function markAllRead() {
+    setItems((prev) => {
+      const next = prev.map((n) => ({ ...n, isRead: true }));
+      setCached(NOTIF_CACHE_KEY, next);
+      return next;
+    });
+    setUnreadNotifications(0);
+    toast("Toutes les notifications sont marquées comme lues.");
     await fetch("/api/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ markAllRead: true }),
     });
-    toast("Toutes les notifications sont marquées comme lues.");
     load();
   }
 
@@ -74,7 +92,7 @@ export default function NotificationsPage() {
         </div>
 
         {loading ? (
-          <PageLoader />
+          <ListSkeleton />
         ) : items.length === 0 ? (
           <EmptyState
             title="Aucune notification"

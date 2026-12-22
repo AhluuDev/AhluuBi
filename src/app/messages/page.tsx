@@ -5,8 +5,9 @@ import { useSearchParams } from "next/navigation";
 import { Hash, Lock, Plus, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, ListSkeleton, Modal, PageLoader, SkeletonBlock } from "@/components/Brand";
 import { ChatPanel } from "@/components/ChatPanel";
+import { getCached, setCached } from "@/lib/clientCache";
 
 interface ChannelItem {
   id: string;
@@ -25,9 +26,14 @@ function MessagesContent() {
   const searchParams = useSearchParams();
   const initialChannel = searchParams.get("channel");
 
-  const [channels, setChannels] = useState<ChannelItem[]>([]);
-  const [activeId, setActiveId] = useState<string>("");
-  const [loading, setLoading] = useState(true);
+  const cachedChannels = getCached<ChannelItem[]>("channels");
+  const [channels, setChannels] = useState<ChannelItem[]>(cachedChannels || []);
+  const [activeId, setActiveId] = useState<string>(() => {
+    if (!cachedChannels?.length) return "";
+    if (initialChannel && cachedChannels.some((c) => c.id === initialChannel)) return initialChannel;
+    return (cachedChannels.find((c) => c.slug === "general") || cachedChannels[0]).id;
+  });
+  const [loading, setLoading] = useState(!cachedChannels);
 
   const [dmModalOpen, setDmModalOpen] = useState(false);
   const [members, setMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string }[]>([]);
@@ -40,20 +46,25 @@ function MessagesContent() {
     if (res.ok) {
       const data = await res.json();
       const list: ChannelItem[] = data.channels || [];
+      setCached("channels", list);
       setChannels(list);
-      if (initialChannel && list.some((c) => c.id === initialChannel)) {
-        setActiveId(initialChannel);
-      } else if (!activeId && list.length > 0) {
-        const general = list.find((c) => c.slug === "general") || list[0];
-        setActiveId(general.id);
-      }
+      setActiveId((prev) => {
+        if (initialChannel && list.some((c) => c.id === initialChannel)) {
+          return initialChannel;
+        }
+        if (prev && list.some((c) => c.id === prev)) return prev;
+        if (list.length > 0) {
+          return (list.find((c) => c.slug === "general") || list[0]).id;
+        }
+        return "";
+      });
     }
     setLoading(false);
-  }, [initialChannel, activeId]);
+  }, [initialChannel]);
 
   useEffect(() => {
-    if (user) loadChannels();
-  }, [user, loadChannels]);
+    loadChannels();
+  }, [loadChannels]);
 
   async function openDmModal() {
     setDmModalOpen(true);
@@ -135,7 +146,11 @@ function MessagesContent() {
 
         <div className="flex-1 overflow-y-auto p-3 space-y-4">
           {loading ? (
-            <p className="text-xs text-mute p-2">Chargement...</p>
+            <div className="space-y-2 p-1">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <SkeletonBlock key={i} className="h-9 w-full" />
+              ))}
+            </div>
           ) : (
             <>
               <div>
@@ -238,6 +253,10 @@ function MessagesContent() {
               }
               channelDescription={activeChannel.description}
             />
+          </div>
+        ) : loading ? (
+          <div className="p-4">
+            <ListSkeleton count={4} />
           </div>
         ) : (
           <PageLoader label="Sélectionnez un canal..." />

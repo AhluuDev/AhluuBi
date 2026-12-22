@@ -349,14 +349,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0 bg-ink/40"
+            className="fixed inset-0 bg-ink/40 drawer-backdrop"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-[260px] max-w-[82vw] h-full bg-white border-r-2 border-ink p-4 flex flex-col">
+          <aside className="relative z-10 w-[260px] max-w-[82vw] h-full bg-white border-r-2 border-ink p-4 flex flex-col drawer-panel">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="absolute top-3 right-3 p-1.5 rounded-lg hover:bg-tint"
+              className="absolute top-3 right-3 p-1.5 rounded-lg hover:bg-tint transition-colors"
               aria-label="Fermer le menu"
             >
               <X size={18} />
@@ -367,7 +367,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 pt-14 lg:pt-0">{children}</main>
+      <main className="flex-1 min-w-0 pt-14 lg:pt-0">
+        <div key={pathname} className="page-enter">
+          {children}
+        </div>
+      </main>
 
       {/* Global Search Modal (Ctrl/Cmd + K) */}
       <Modal

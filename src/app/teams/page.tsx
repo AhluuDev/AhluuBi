@@ -5,7 +5,8 @@ import Link from "next/link";
 import { MessageSquare, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CardGridSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 
 interface TeamMember {
   id: string;
@@ -40,26 +41,29 @@ interface Pole {
 
 export default function TeamsPage() {
   const { user, toast } = useAuth();
-  const [poles, setPoles] = useState<Pole[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cached = getCached<Pole[]>("teams");
+  const [poles, setPoles] = useState<Pole[]>(cached || []);
+  const [loading, setLoading] = useState(!cached);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
-  const [newPoleId, setNewPoleId] = useState("");
+  const [newPoleId, setNewPoleId] = useState(cached?.[0]?.id || "");
 
   const loadTeams = useCallback(async () => {
     const res = await fetch("/api/teams", { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      setPoles(data.poles || []);
-      if (data.poles?.[0] && !newPoleId) setNewPoleId(data.poles[0].id);
+      const list: Pole[] = data.poles || [];
+      setCached("teams", list);
+      setPoles(list);
+      if (list[0]) setNewPoleId((prev) => prev || list[0].id);
     }
     setLoading(false);
-  }, [newPoleId]);
+  }, []);
 
   useEffect(() => {
-    if (user) loadTeams();
-  }, [user, loadTeams]);
+    loadTeams();
+  }, [loadTeams]);
 
   async function handleCreateTeam(e: React.FormEvent) {
     e.preventDefault();
@@ -109,7 +113,7 @@ export default function TeamsPage() {
         </div>
 
         {loading ? (
-          <PageLoader />
+          <CardGridSkeleton />
         ) : (
           <div className="space-y-8">
             {poles.map((pole) => (

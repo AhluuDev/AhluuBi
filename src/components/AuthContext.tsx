@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
+import { clearClientCache, setClientCacheOwner } from "@/lib/clientCache";
 
 export interface ClientUser {
   id: string;
@@ -77,9 +78,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
+        setClientCacheOwner(data.user?.id || null);
         setUser(data.user);
         setUnreadNotifications(data.unreadNotifications || 0);
       } else {
+        clearClientCache();
         setUser(null);
       }
     } catch {
@@ -121,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" });
+    clearClientCache();
     setUser(null);
     setUnreadNotifications(0);
     router.replace("/login");
@@ -134,9 +138,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       {/* Toast stack */}
       <div className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 pointer-events-none">
         {toasts.map((t) => (
-          <div
+          <button
             key={t.id}
-            className="pointer-events-auto border-2 border-ink rounded-xl px-4 py-2.5 font-semibold text-sm shadow-brut"
+            type="button"
+            onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
+            className="toast-enter pointer-events-auto text-left border-2 border-ink rounded-xl px-4 py-2.5 font-semibold text-sm shadow-brut transition-opacity hover:opacity-90"
             style={{
               background:
                 t.tone === "error" ? "#C2104F" : t.tone === "info" ? "#FFC93C" : "#FFFFFF",
@@ -144,7 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }}
           >
             {t.message}
-          </div>
+          </button>
         ))}
       </div>
     </AuthContext.Provider>

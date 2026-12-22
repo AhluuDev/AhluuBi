@@ -51,6 +51,11 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
+}
+
 html,
 body {
   margin: 0;
@@ -167,11 +172,15 @@ h3,
     border: 2px solid transparent;
     color: #14120F;
     font-weight: 500;
-    transition: background-color 0.1s ease, border-color 0.1s ease;
+    transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
   }
 
   .brut-nav:hover {
     background: #FFE9D2;
+  }
+
+  .brut-nav:active {
+    transform: scale(0.985);
   }
 
   .brut-nav-on {
@@ -351,6 +360,7 @@ h3,
     justify-content: center;
     padding: 16px;
     backdrop-filter: blur(2px);
+    animation: ahluu-fade-in 0.14s ease-out both;
   }
 
   .brut-modal {
@@ -362,7 +372,123 @@ h3,
     max-width: 600px;
     max-height: 90vh;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 24px;
+    animation: ahluu-modal-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .page-enter {
+    animation: ahluu-page-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .drawer-backdrop {
+    animation: ahluu-fade-in 0.14s ease-out both;
+  }
+
+  .drawer-panel {
+    animation: ahluu-drawer-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .toast-enter {
+    animation: ahluu-toast-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .brut-cb-done {
+    animation: ahluu-pop 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .brut-card-interactive {
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.14s ease;
+  }
+
+  .brut-card-interactive:hover {
+    transform: translate(-2px, -2px);
+    box-shadow: 6px 6px 0 #14120F;
+  }
+
+  .brut-card-interactive:active {
+    transform: translate(1px, 1px);
+    box-shadow: 2px 2px 0 #14120F;
+  }
+
+  .skeleton-shimmer {
+    background: linear-gradient(90deg, #F3E8DC 25%, #FFFDF9 50%, #F3E8DC 75%);
+    background-size: 200% 100%;
+    animation: ahluu-shimmer 1.25s ease-in-out infinite;
+  }
+}
+
+@keyframes ahluu-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ahluu-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ahluu-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ahluu-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes ahluu-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ahluu-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  65% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ahluu-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
   }
 }
 

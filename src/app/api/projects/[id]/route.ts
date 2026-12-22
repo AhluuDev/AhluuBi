@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { getProjectAccess, requireUser } from "@/lib/auth";
+import { computeProjectAccess, getProjectAccess, requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
 import { computeProgress } from "@/lib/utils";
 
@@ -65,17 +65,6 @@ export async function GET(
   if ("error" in auth) return auth.error;
 
   const { id } = await context.params;
-  const access = await getProjectAccess(auth.user, id);
-  if (!access.project) {
-    return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
-  }
-  if (!access.canView) {
-    return NextResponse.json(
-      { error: "Vous n'avez pas accès à ce projet." },
-      { status: 403 }
-    );
-  }
-
   const project = await prisma.project.findUnique({
     where: { id },
     include: {
@@ -132,6 +121,14 @@ export async function GET(
   });
 
   if (!project) return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
+
+  const access = computeProjectAccess(auth.user, project);
+  if (!access.canView) {
+    return NextResponse.json(
+      { error: "Vous n'avez pas accès à ce projet." },
+      { status: 403 }
+    );
+  }
 
   return NextResponse.json({
     project: {

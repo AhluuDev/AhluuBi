@@ -5,6 +5,7 @@ import { Send, Paperclip, Reply, Pin, Trash2, Search, X } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { Avatar } from "./Brand";
 import { formatChatTime } from "@/lib/utils";
+import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 
 export interface ChatMessage {
   id: string;
@@ -43,26 +44,31 @@ export function ChatPanel({
   compact?: boolean;
 }) {
   const { user, toast } = useAuth();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [searchQ, setSearchQ] = useState("");
+  const debouncedSearchQ = useDebouncedValue(searchQ, 220);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => getCached<ChatMessage[]>(`messages:${channelId}`) || []);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [attachments, setAttachments] = useState<{ name: string; url: string; mimeType?: string; size?: number }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
-  const [searchQ, setSearchQ] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const loadMessages = useCallback(async () => {
     const params = new URLSearchParams({ channelId });
-    if (searchQ.trim()) params.set("q", searchQ.trim());
+    if (debouncedSearchQ.trim()) params.set("q", debouncedSearchQ.trim());
     const res = await fetch(`/api/messages?${params.toString()}`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      setMessages(data.messages || []);
+      const list: ChatMessage[] = data.messages || [];
+      if (!debouncedSearchQ.trim()) {
+        setCached(`messages:${channelId}`, list);
+      }
+      setMessages(list);
     }
-  }, [channelId, searchQ]);
+  }, [channelId, debouncedSearchQ]);
 
   useEffect(() => {
     loadMessages();

@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { cache } from "react";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
@@ -179,7 +180,7 @@ export async function destroySession() {
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
-export async function getCurrentUser(): Promise<SafeUser | null> {
+export const getCurrentUser = cache(async (): Promise<SafeUser | null> => {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -208,7 +209,7 @@ export async function getCurrentUser(): Promise<SafeUser | null> {
   } catch {
     return null;
   }
-}
+});
 
 export async function requireUser(): Promise<{ user: SafeUser } | { error: NextResponse }> {
   const user = await getCurrentUser();
@@ -269,14 +270,23 @@ export async function requireClientAccess(): Promise<{ user: SafeUser } | { erro
   return res;
 }
 
-export async function getProjectAccess(user: SafeUser, projectId: string) {
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
-    include: {
-      members: { select: { userId: true, projectRole: true } },
-    },
-  });
-  if (!project) return { project: null, canView: false, canEdit: false, canManage: false, memberRole: null };
+export function computeProjectAccess<
+  T extends {
+    leadId: string;
+    status: string;
+    members: { userId: string; projectRole: string }[];
+  },
+>(user: SafeUser, project: T | null) {
+  if (!project) {
+    return {
+      project: null,
+      canView: false,
+      canEdit: false,
+      canManage: false,
+      memberRole: null,
+      isClosed: false,
+    };
+  }
 
   const membership = project.members.find((m) => m.userId === user.id);
   const memberRole = membership?.projectRole ?? null;
@@ -295,4 +305,14 @@ export async function getProjectAccess(user: SafeUser, projectId: string) {
     (isAdmin || isLead || memberRole === "COLLABORATEUR");
 
   return { project, canView, canEdit, canManage, memberRole, isClosed };
+}
+
+export async function getProjectAccess(user: SafeUser, projectId: string) {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    include: {
+      members: { select: { userId: true, projectRole: true } },
+    },
+  });
+  return computeProjectAccess(user, project);
 }

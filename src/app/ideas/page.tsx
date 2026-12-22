@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Plus, ArrowBigUp, CheckCircle2, Rocket, XCircle } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { formatRelative, IDEA_STATUS_LABELS } from "@/lib/utils";
 
 interface IdeaItem {
@@ -23,9 +24,11 @@ interface IdeaItem {
 
 export default function IdeasPage() {
   const { user, toast } = useAuth();
-  const [ideas, setIdeas] = useState<IdeaItem[]>([]);
-  const [poles, setPoles] = useState<{ id: string; name: string }[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedIdeas = getCached<IdeaItem[]>("ideas:popular");
+  const cachedPoles = getCached<{ id: string; name: string }[]>("teams");
+  const [ideas, setIdeas] = useState<IdeaItem[]>(cachedIdeas || []);
+  const [poles, setPoles] = useState<{ id: string; name: string }[]>(cachedPoles || []);
+  const [loading, setLoading] = useState(!cachedIdeas);
   const [sort, setSort] = useState("popular");
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -33,26 +36,49 @@ export default function IdeasPage() {
   const [poleId, setPoleId] = useState("");
 
   const loadIdeas = useCallback(async () => {
-    const [iRes, pRes] = await Promise.all([
-      fetch(`/api/ideas?sort=${sort}`, { cache: "no-store" }),
-      fetch("/api/teams"),
-    ]);
+    const cacheKey = `ideas:${sort}`;
+    const hit = getCached<IdeaItem[]>(cacheKey);
+    if (hit) {
+      setIdeas(hit);
+      setLoading(false);
+    }
+    const iRes = await fetch(`/api/ideas?sort=${sort}`, { cache: "no-store" });
     if (iRes.ok) {
       const d = await iRes.json();
-      setIdeas(d.ideas || []);
-    }
-    if (pRes.ok) {
-      const d = await pRes.json();
-      setPoles(d.poles || []);
+      const list: IdeaItem[] = d.ideas || [];
+      setCached(cacheKey, list);
+      setIdeas(list);
     }
     setLoading(false);
   }, [sort]);
 
   useEffect(() => {
-    if (user) loadIdeas();
-  }, [user, loadIdeas]);
+    loadIdeas();
+  }, [loadIdeas]);
+
+  useEffect(() => {
+    fetch("/api/teams")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.poles) {
+          setCached("teams", d.poles);
+          setPoles(d.poles);
+        }
+      });
+  }, []);
 
   async function toggleVote(ideaId: string) {
+    setIdeas((prev) =>
+      prev.map((i) =>
+        i.id === ideaId
+          ? {
+              ...i,
+              hasVoted: !i.hasVoted,
+              voteCount: Math.max(0, i.voteCount + (i.hasVoted ? -1 : 1)),
+            }
+          : i
+      )
+    );
     const res = await fetch("/api/ideas", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -60,11 +86,15 @@ export default function IdeasPage() {
     });
     if (res.ok) {
       const data = await res.json();
-      setIdeas((prev) =>
-        prev.map((i) =>
+      setIdeas((prev) => {
+        const next = prev.map((i) =>
           i.id === ideaId ? { ...i, hasVoted: data.hasVoted, voteCount: data.voteCount } : i
-        )
-      );
+        );
+        setCached(`ideas:${sort}`, next);
+        return next;
+      });
+    } else {
+      loadIdeas();
     }
   }
 
@@ -140,7 +170,7 @@ export default function IdeasPage() {
         </div>
 
         {loading ? (
-          <PageLoader />
+          <ListSkeleton />
         ) : (
           <div className="space-y-4">
             {ideas.map((idea) => (

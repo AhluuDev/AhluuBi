@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Plus, Search, Github, Video, Users, Calendar } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, CategoryTag, EmptyState, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CardGridSkeleton, CategoryTag, EmptyState, Modal } from "@/components/Brand";
+import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { formatDayMonth, PROJECT_STATUS_LABELS } from "@/lib/utils";
 
 interface ProjectItem {
@@ -26,11 +27,13 @@ interface ProjectItem {
 
 export default function ProjectsPage() {
   const { user, toast } = useAuth();
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState("");
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 220);
+  const initialCache = getCached<ProjectItem[]>("projects:");
+  const [projects, setProjects] = useState<ProjectItem[]>(initialCache || []);
+  const [loading, setLoading] = useState(!initialCache);
   const [createOpen, setCreateOpen] = useState(false);
   const [members, setMembers] = useState<{ id: string; fullName: string }[]>([]);
 
@@ -49,18 +52,27 @@ export default function ProjectsPage() {
     const params = new URLSearchParams();
     if (category) params.set("category", category);
     if (status) params.set("status", status);
-    if (q.trim()) params.set("q", q.trim());
-    const res = await fetch(`/api/projects?${params.toString()}`, { cache: "no-store" });
+    if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
+    const qs = params.toString();
+    const cacheKey = `projects:${qs}`;
+    const hit = getCached<ProjectItem[]>(cacheKey);
+    if (hit) {
+      setProjects(hit);
+      setLoading(false);
+    }
+    const res = await fetch(`/api/projects?${qs}`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      setProjects(data.projects || []);
+      const list = data.projects || [];
+      setCached(cacheKey, list);
+      setProjects(list);
     }
     setLoading(false);
-  }, [category, status, q]);
+  }, [category, status, debouncedQ]);
 
   useEffect(() => {
-    if (user) loadProjects();
-  }, [user, loadProjects]);
+    loadProjects();
+  }, [loadProjects]);
 
   useEffect(() => {
     if (createOpen) {
@@ -169,7 +181,7 @@ export default function ProjectsPage() {
         </div>
 
         {loading ? (
-          <PageLoader />
+          <CardGridSkeleton />
         ) : projects.length === 0 ? (
           <EmptyState
             title="Aucun projet trouvé"
@@ -188,7 +200,7 @@ export default function ProjectsPage() {
                 <Link
                   key={p.id}
                   href={`/projects/${p.id}`}
-                  className="brut-card p-5 flex flex-col justify-between gap-4 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-brut-xl transition-all"
+                  className="brut-card brut-card-interactive p-5 flex flex-col justify-between gap-4"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-3">

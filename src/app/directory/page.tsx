@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Search, Github, Youtube, Globe, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CardGridSkeleton, CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { ROLE_LABELS } from "@/lib/utils";
 
 interface DirectoryMember {
@@ -33,39 +34,56 @@ function DirectoryContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [members, setMembers] = useState<DirectoryMember[]>([]);
-  const [poles, setPoles] = useState<{ id: string; name: string; slug: string; teams: { id: string; name: string }[] }[]>([]);
-  const [loading, setLoading] = useState(true);
   const [q, setQ] = useState(searchParams.get("q") || "");
+  const debouncedQ = useDebouncedValue(q, 220);
   const [poleId, setPoleId] = useState("");
   const [teamId, setTeamId] = useState("");
   const [transversal, setTransversal] = useState("");
+  const initialKey = `directory:${searchParams.get("q") ? `q=${encodeURIComponent(searchParams.get("q")!.trim())}` : ""}`;
+  const cachedMembers = getCached<DirectoryMember[]>(initialKey);
+  const cachedPoles = getCached<{ id: string; name: string; slug: string; teams: { id: string; name: string }[] }[]>("teams");
+  const [members, setMembers] = useState<DirectoryMember[]>(cachedMembers || []);
+  const [poles, setPoles] = useState<{ id: string; name: string; slug: string; teams: { id: string; name: string }[] }[]>(cachedPoles || []);
+  const [loading, setLoading] = useState(!cachedMembers);
   const [selected, setSelected] = useState<DirectoryMember | null>(null);
 
   const loadDirectory = useCallback(async () => {
     const params = new URLSearchParams();
-    if (q.trim()) params.set("q", q.trim());
+    if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
     if (poleId) params.set("poleId", poleId);
     if (teamId) params.set("teamId", teamId);
     if (transversal) params.set("transversal", transversal);
-    const [mRes, tRes] = await Promise.all([
-      fetch(`/api/members?${params.toString()}`, { cache: "no-store" }),
-      fetch("/api/teams"),
-    ]);
+    const qs = params.toString();
+    const cacheKey = `directory:${qs}`;
+    const hit = getCached<DirectoryMember[]>(cacheKey);
+    if (hit) {
+      setMembers(hit);
+      setLoading(false);
+    }
+    const mRes = await fetch(`/api/members?${qs}`, { cache: "no-store" });
     if (mRes.ok) {
       const d = await mRes.json();
-      setMembers(d.members || []);
-    }
-    if (tRes.ok) {
-      const d = await tRes.json();
-      setPoles(d.poles || []);
+      const list = d.members || [];
+      setCached(cacheKey, list);
+      setMembers(list);
     }
     setLoading(false);
-  }, [q, poleId, teamId, transversal]);
+  }, [debouncedQ, poleId, teamId, transversal]);
 
   useEffect(() => {
-    if (user) loadDirectory();
-  }, [user, loadDirectory]);
+    loadDirectory();
+  }, [loadDirectory]);
+
+  useEffect(() => {
+    fetch("/api/teams")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.poles) {
+          setCached("teams", d.poles);
+          setPoles(d.poles);
+        }
+      });
+  }, []);
 
   async function startDm(targetUserId: string) {
     const res = await fetch("/api/channels", {
@@ -132,7 +150,7 @@ function DirectoryContent() {
       </div>
 
       {loading ? (
-        <PageLoader />
+        <CardGridSkeleton />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {members.map((m) => (

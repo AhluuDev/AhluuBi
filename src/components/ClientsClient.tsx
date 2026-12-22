@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Plus, Search, Briefcase, Mail, Phone, Building2, FileText } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Modal, PageLoader } from "@/components/Brand";
+import { CardGridSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { CLIENT_STATUS_LABELS, formatFullDate } from "@/lib/utils";
 
 interface ClientSummary {
@@ -29,12 +30,14 @@ interface ClientDetail extends ClientSummary {
 }
 
 export function ClientsClient() {
-  const { user, toast } = useAuth();
-  const [clients, setClients] = useState<ClientSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [denied, setDenied] = useState(false);
+  const { toast } = useAuth();
   const [statusFilter, setStatusFilter] = useState("");
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 220);
+  const initialCache = getCached<ClientSummary[]>("clients:");
+  const [clients, setClients] = useState<ClientSummary[]>(initialCache || []);
+  const [loading, setLoading] = useState(!initialCache);
+  const [denied, setDenied] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ name: "", company: "", email: "", phone: "", status: "PROSPECT", needs: "", notes: "" });
@@ -49,8 +52,15 @@ export function ClientsClient() {
   const load = useCallback(async () => {
     const params = new URLSearchParams();
     if (statusFilter) params.set("status", statusFilter);
-    if (q.trim()) params.set("q", q.trim());
-    const res = await fetch(`/api/clients?${params.toString()}`, { cache: "no-store" });
+    if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
+    const qs = params.toString();
+    const cacheKey = `clients:${qs}`;
+    const hit = getCached<ClientSummary[]>(cacheKey);
+    if (hit) {
+      setClients(hit);
+      setLoading(false);
+    }
+    const res = await fetch(`/api/clients?${qs}`, { cache: "no-store" });
     if (res.status === 403) {
       setDenied(true);
       setLoading(false);
@@ -58,14 +68,16 @@ export function ClientsClient() {
     }
     if (res.ok) {
       const data = await res.json();
-      setClients(data.clients || []);
+      const list = data.clients || [];
+      setCached(cacheKey, list);
+      setClients(list);
     }
     setLoading(false);
-  }, [statusFilter, q]);
+  }, [statusFilter, debouncedQ]);
 
   useEffect(() => {
-    if (user) load();
-  }, [user, load]);
+    load();
+  }, [load]);
 
   async function openDetail(id: string) {
     const res = await fetch(`/api/clients/${id}`, { cache: "no-store" });
@@ -135,7 +147,7 @@ export function ClientsClient() {
     load();
   }
 
-  if (loading) return <AppShell><PageLoader /></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1200px] mx-auto"><CardGridSkeleton /></div></AppShell>;
   if (denied) {
     return (
       <AppShell>

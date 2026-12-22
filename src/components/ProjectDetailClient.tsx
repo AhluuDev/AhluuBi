@@ -25,7 +25,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { TaskModal } from "@/components/TaskModal";
 import { ChatPanel } from "@/components/ChatPanel";
 import {
@@ -115,10 +116,11 @@ const KANBAN_COLS = [
 export function ProjectDetailClient() {
   const { id } = useParams<{ id: string }>();
   const { user, toast } = useAuth();
-  const [project, setProject] = useState<ProjectDetail | null>(null);
-  const [perms, setPerms] = useState({ canEdit: false, canManage: false, isClosed: false });
+  const cachedProj = id ? getCached<{ project: ProjectDetail; permissions: { canEdit: boolean; canManage: boolean; isClosed: boolean } }>(`project:${id}`) : null;
+  const [project, setProject] = useState<ProjectDetail | null>(cachedProj?.project || null);
+  const [perms, setPerms] = useState(cachedProj?.permissions || { canEdit: false, canManage: false, isClosed: false });
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cachedProj);
   const [tab, setTab] = useState<"overview" | "kanban" | "video" | "files" | "chat" | "history">("overview");
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -146,6 +148,7 @@ export function ProjectDetailClient() {
   const [driveInput, setDriveInput] = useState("");
 
   const loadProject = useCallback(async () => {
+    if (!id) return;
     const res = await fetch(`/api/projects/${id}`, { cache: "no-store" });
     const data = await res.json();
     if (!res.ok) {
@@ -153,6 +156,7 @@ export function ProjectDetailClient() {
       setLoading(false);
       return;
     }
+    setCached(`project:${id}`, { project: data.project, permissions: data.permissions });
     setProject(data.project);
     setPerms(data.permissions);
     setDriveInput(data.project.videoProduction?.driveFolderUrl || "");
@@ -160,8 +164,8 @@ export function ProjectDetailClient() {
   }, [id]);
 
   useEffect(() => {
-    if (user && id) loadProject();
-  }, [user, id, loadProject]);
+    loadProject();
+  }, [loadProject]);
 
   async function patchProject(payload: Record<string, unknown>, successMsg?: string) {
     const res = await fetch(`/api/projects/${id}`, {
@@ -262,7 +266,7 @@ export function ProjectDetailClient() {
     }
   }
 
-  if (loading) return <AppShell><PageLoader /></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1220px] mx-auto"><ListSkeleton count={6} /></div></AppShell>;
   if (error || !project) {
     return (
       <AppShell>

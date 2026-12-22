@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, ExternalLink, Megaphone, Eye, Heart, Calendar } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Modal, PageLoader } from "@/components/Brand";
+import { CardGridSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { formatDateTime, POST_STATUS_LABELS, SOCIAL_PLATFORM_LABELS } from "@/lib/utils";
 
 interface SocialAccount {
@@ -35,25 +36,41 @@ interface SocialPost {
   author: { fullName: string };
 }
 
+interface CommunityPayload {
+  accounts: SocialAccount[];
+  posts: SocialPost[];
+  stats: {
+    totalFollowers: number;
+    totalViews: number;
+    totalEngagement: number;
+    publishedCount: number;
+    scheduledCount: number;
+    draftCount: number;
+  };
+}
+
 export function CommunityClient() {
-  const { user, toast } = useAuth();
-  const [accounts, setAccounts] = useState<SocialAccount[]>([]);
-  const [posts, setPosts] = useState<SocialPost[]>([]);
-  const [stats, setStats] = useState({
-    totalFollowers: 0,
-    totalViews: 0,
-    totalEngagement: 0,
-    publishedCount: 0,
-    scheduledCount: 0,
-    draftCount: 0,
-  });
-  const [loading, setLoading] = useState(true);
+  const { toast } = useAuth();
+  const cached = getCached<CommunityPayload>("community");
+  const [accounts, setAccounts] = useState<SocialAccount[]>(cached?.accounts || []);
+  const [posts, setPosts] = useState<SocialPost[]>(cached?.posts || []);
+  const [stats, setStats] = useState(
+    cached?.stats || {
+      totalFollowers: 0,
+      totalViews: 0,
+      totalEngagement: 0,
+      publishedCount: 0,
+      scheduledCount: 0,
+      draftCount: 0,
+    }
+  );
+  const [loading, setLoading] = useState(!cached);
   const [denied, setDenied] = useState(false);
 
   const [postOpen, setPostOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [postForm, setPostForm] = useState({
-    accountId: "",
+    accountId: cached?.accounts?.[0]?.id || "",
     title: "",
     content: "",
     status: "BROUILLON",
@@ -76,20 +93,21 @@ export function CommunityClient() {
       return;
     }
     if (res.ok) {
-      const data = await res.json();
+      const data: CommunityPayload = await res.json();
+      setCached("community", data);
       setAccounts(data.accounts || []);
       setPosts(data.posts || []);
       setStats(data.stats);
-      if (data.accounts?.[0] && !postForm.accountId) {
-        setPostForm((f) => ({ ...f, accountId: data.accounts[0].id }));
+      if (data.accounts?.[0]) {
+        setPostForm((f) => (f.accountId ? f : { ...f, accountId: data.accounts[0].id }));
       }
     }
     setLoading(false);
-  }, [postForm.accountId]);
+  }, []);
 
   useEffect(() => {
-    if (user) load();
-  }, [user, load]);
+    load();
+  }, [load]);
 
   async function createPost(e: React.FormEvent) {
     e.preventDefault();
@@ -135,7 +153,7 @@ export function CommunityClient() {
     if (res.ok) load();
   }
 
-  if (loading) return <AppShell><PageLoader /></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1200px] mx-auto"><CardGridSkeleton /></div></AppShell>;
   if (denied) {
     return (
       <AppShell>

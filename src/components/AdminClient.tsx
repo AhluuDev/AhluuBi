@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { Avatar, CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { formatFullDate, formatRelative, ROLE_LABELS } from "@/lib/utils";
 
 interface AdminMember {
@@ -77,17 +78,27 @@ interface InviteResult {
   emailError?: string | null;
 }
 
+interface AdminCachePayload {
+  members: AdminMember[];
+  poles: Pole[];
+  stats: Stats | null;
+  logs: { id: string; details: string; createdAt: string; user: { fullName: string; avatarColor: string } }[];
+  invitations: InvitationRow[];
+  smtpConfigured: boolean;
+}
+
 export function AdminClient() {
   const { user, refreshUser, toast } = useAuth();
-  const [members, setMembers] = useState<AdminMember[]>([]);
-  const [invitations, setInvitations] = useState<InvitationRow[]>([]);
-  const [smtpConfigured, setSmtpConfigured] = useState(false);
-  const [poles, setPoles] = useState<Pole[]>([]);
-  const [stats, setStats] = useState<Stats | null>(null);
+  const cachedAdmin = getCached<AdminCachePayload>("admin");
+  const [members, setMembers] = useState<AdminMember[]>(cachedAdmin?.members || []);
+  const [invitations, setInvitations] = useState<InvitationRow[]>(cachedAdmin?.invitations || []);
+  const [smtpConfigured, setSmtpConfigured] = useState(cachedAdmin?.smtpConfigured || false);
+  const [poles, setPoles] = useState<Pole[]>(cachedAdmin?.poles || []);
+  const [stats, setStats] = useState<Stats | null>(cachedAdmin?.stats || null);
   const [logs, setLogs] = useState<
     { id: string; details: string; createdAt: string; user: { fullName: string; avatarColor: string } }[]
-  >([]);
-  const [loading, setLoading] = useState(true);
+  >(cachedAdmin?.logs || []);
+  const [loading, setLoading] = useState(!cachedAdmin);
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteSending, setInviteSending] = useState(false);
@@ -209,13 +220,21 @@ export function AdminClient() {
       fetch("/api/admin/stats", { cache: "no-store" }),
       fetch("/api/invitations", { cache: "no-store" }),
     ]);
+    let nextMembers: AdminMember[] | undefined;
+    let nextPoles: Pole[] | undefined;
+    let nextStats: Stats | null | undefined;
+    let nextLogs: { id: string; details: string; createdAt: string; user: { fullName: string; avatarColor: string } }[] | undefined;
+    let nextInvitations: InvitationRow[] | undefined;
+    let nextSmtp: boolean | undefined;
     if (mRes.ok) {
       const d = await mRes.json();
-      setMembers(d.members || []);
+      nextMembers = d.members || [];
+      setMembers(nextMembers!);
     }
     if (pRes.ok) {
       const d = await pRes.json();
       const loadedPoles: Pole[] = d.poles || [];
+      nextPoles = loadedPoles;
       setPoles(loadedPoles);
       if (loadedPoles[0]) {
         setInvForm((f) =>
@@ -231,13 +250,27 @@ export function AdminClient() {
     }
     if (sRes.ok) {
       const d = await sRes.json();
-      setStats(d.stats);
-      setLogs(d.recentLogs || []);
+      nextStats = d.stats;
+      nextLogs = d.recentLogs || [];
+      setStats(nextStats!);
+      setLogs(nextLogs!);
     }
     if (iRes.ok) {
       const d = await iRes.json();
-      setInvitations(d.invitations || []);
-      setSmtpConfigured(Boolean(d.smtpConfigured));
+      nextInvitations = d.invitations || [];
+      nextSmtp = Boolean(d.smtpConfigured);
+      setInvitations(nextInvitations!);
+      setSmtpConfigured(nextSmtp);
+    }
+    if (nextMembers && nextPoles && nextStats !== undefined && nextInvitations) {
+      setCached<AdminCachePayload>("admin", {
+        members: nextMembers,
+        poles: nextPoles,
+        stats: nextStats,
+        logs: nextLogs || [],
+        invitations: nextInvitations,
+        smtpConfigured: Boolean(nextSmtp),
+      });
     }
     setLoading(false);
   }, []);
@@ -349,7 +382,7 @@ export function AdminClient() {
     load();
   }
 
-  if (loading) return <AppShell><PageLoader /></AppShell>;
+  if (loading) return <AppShell><div className="p-5 sm:p-8 max-w-[1220px] mx-auto"><ListSkeleton count={6} /></div></AppShell>;
   if (user?.role !== "ADMIN") {
     return (
       <AppShell>

@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Calendar as CalIcon, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { CategoryTag, Modal, PageLoader } from "@/components/Brand";
+import { CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
+import { getCached, setCached } from "@/lib/clientCache";
 import { formatDateTime, formatFullDate } from "@/lib/utils";
 
 interface CalEvent {
@@ -27,13 +28,21 @@ interface Deadline {
   project?: { name: string; category: string } | null;
 }
 
+interface CalendarPayload {
+  events: CalEvent[];
+  taskDeadlines: Deadline[];
+  projectDeadlines: Deadline[];
+}
+
 export default function CalendarPage() {
   const { user, toast } = useAuth();
-  const [events, setEvents] = useState<CalEvent[]>([]);
-  const [taskDeadlines, setTaskDeadlines] = useState<Deadline[]>([]);
-  const [projectDeadlines, setProjectDeadlines] = useState<Deadline[]>([]);
-  const [poles, setPoles] = useState<{ id: string; name: string }[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedCal = getCached<CalendarPayload>("calendar");
+  const cachedPoles = getCached<{ id: string; name: string }[]>("teams");
+  const [events, setEvents] = useState<CalEvent[]>(cachedCal?.events || []);
+  const [taskDeadlines, setTaskDeadlines] = useState<Deadline[]>(cachedCal?.taskDeadlines || []);
+  const [projectDeadlines, setProjectDeadlines] = useState<Deadline[]>(cachedCal?.projectDeadlines || []);
+  const [poles, setPoles] = useState<{ id: string; name: string }[]>(cachedPoles || []);
+  const [loading, setLoading] = useState(!cachedCal);
   const [createOpen, setCreateOpen] = useState(false);
 
   const [form, setForm] = useState({
@@ -45,26 +54,28 @@ export default function CalendarPage() {
   });
 
   const load = useCallback(async () => {
-    const [cRes, pRes] = await Promise.all([
-      fetch("/api/calendar", { cache: "no-store" }),
-      fetch("/api/teams"),
-    ]);
+    const cRes = await fetch("/api/calendar", { cache: "no-store" });
     if (cRes.ok) {
-      const data = await cRes.json();
+      const data: CalendarPayload = await cRes.json();
+      setCached("calendar", data);
       setEvents(data.events || []);
       setTaskDeadlines(data.taskDeadlines || []);
       setProjectDeadlines(data.projectDeadlines || []);
-    }
-    if (pRes.ok) {
-      const d = await pRes.json();
-      setPoles(d.poles || []);
     }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    if (user) load();
-  }, [user, load]);
+    load();
+    fetch("/api/teams")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.poles) {
+          setCached("teams", d.poles);
+          setPoles(d.poles);
+        }
+      });
+  }, [load]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -116,7 +127,7 @@ export default function CalendarPage() {
         </div>
 
         {loading ? (
-          <PageLoader />
+          <ListSkeleton />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-4">

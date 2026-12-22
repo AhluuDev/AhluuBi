@@ -8,18 +8,19 @@ export async function GET(req: NextRequest) {
 
   const onlyUnread = req.nextUrl.searchParams.get("unread") === "true";
 
-  const notifications = await prisma.notification.findMany({
-    where: {
-      userId: auth.user.id,
-      ...(onlyUnread ? { isRead: false } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: 60,
-  });
-
-  const unreadCount = await prisma.notification.count({
-    where: { userId: auth.user.id, isRead: false },
-  });
+  const [notifications, unreadCount] = await Promise.all([
+    prisma.notification.findMany({
+      where: {
+        userId: auth.user.id,
+        ...(onlyUnread ? { isRead: false } : {}),
+      },
+      orderBy: { createdAt: "desc" },
+      take: 60,
+    }),
+    prisma.notification.count({
+      where: { userId: auth.user.id, isRead: false },
+    }),
+  ]);
 
   return NextResponse.json({ notifications, unreadCount });
 }
