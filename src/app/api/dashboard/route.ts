@@ -22,7 +22,6 @@ export async function GET() {
     prisma.task.findMany({
       where: {
         assigneeId: user.id,
-        projectId: { not: null },
       },
       include: {
         project: {

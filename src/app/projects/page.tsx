@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, Search, Github, Video, Users, Calendar } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -48,7 +48,10 @@ export default function ProjectsPage() {
     leadId: "",
   });
 
+  const reqSeqRef = useRef(0);
+
   const loadProjects = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams();
     if (category) params.set("category", category);
     if (status) params.set("status", status);
@@ -61,8 +64,10 @@ export default function ProjectsPage() {
       setLoading(false);
     }
     const res = await fetch(`/api/projects?${qs}`, { cache: "no-store" });
+    if (seq !== reqSeqRef.current) return;
     if (res.ok) {
       const data = await res.json();
+      if (seq !== reqSeqRef.current) return;
       const list = data.projects || [];
       setCached(cacheKey, list);
       setProjects(list);

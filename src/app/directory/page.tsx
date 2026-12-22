@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Search, Github, Youtube, Globe, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -47,7 +47,10 @@ function DirectoryContent() {
   const [loading, setLoading] = useState(!cachedMembers);
   const [selected, setSelected] = useState<DirectoryMember | null>(null);
 
+  const reqSeqRef = useRef(0);
+
   const loadDirectory = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams();
     if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
     if (poleId) params.set("poleId", poleId);
@@ -61,8 +64,10 @@ function DirectoryContent() {
       setLoading(false);
     }
     const mRes = await fetch(`/api/members?${qs}`, { cache: "no-store" });
+    if (seq !== reqSeqRef.current) return;
     if (mRes.ok) {
       const d = await mRes.json();
+      if (seq !== reqSeqRef.current) return;
       const list = d.members || [];
       setCached(cacheKey, list);
       setMembers(list);

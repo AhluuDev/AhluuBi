@@ -106,13 +106,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setSearchResults(null);
       return;
     }
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-      if (res.ok) {
-        setSearchResults(await res.json());
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          setSearchResults(await res.json());
+        }
+      } catch {
+        // ignore aborted search requests
       }
     }, 200);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [searchQuery, searchOpen]);
 
   if (loading || !user) {

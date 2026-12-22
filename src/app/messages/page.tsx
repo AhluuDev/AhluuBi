@@ -41,7 +41,7 @@ function MessagesContent() {
   const [newChName, setNewChName] = useState("");
   const [newChDesc, setNewChDesc] = useState("");
 
-  const loadChannels = useCallback(async () => {
+  const loadChannels = useCallback(async (preferredChannelId?: string) => {
     const res = await fetch("/api/channels", { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
@@ -49,10 +49,16 @@ function MessagesContent() {
       setCached("channels", list);
       setChannels(list);
       setActiveId((prev) => {
-        if (initialChannel && list.some((c) => c.id === initialChannel)) {
+        if (preferredChannelId && list.some((c) => c.id === preferredChannelId)) {
+          return preferredChannelId;
+        }
+        if (initialChannel && list.some((c) => c.id === initialChannel) && !prev) {
           return initialChannel;
         }
         if (prev && list.some((c) => c.id === prev)) return prev;
+        if (initialChannel && list.some((c) => c.id === initialChannel)) {
+          return initialChannel;
+        }
         if (list.length > 0) {
           return (list.find((c) => c.slug === "general") || list[0]).id;
         }
@@ -63,8 +69,8 @@ function MessagesContent() {
   }, [initialChannel]);
 
   useEffect(() => {
-    loadChannels();
-  }, [loadChannels]);
+    loadChannels(initialChannel || undefined);
+  }, [loadChannels, initialChannel]);
 
   async function openDmModal() {
     setDmModalOpen(true);
@@ -84,8 +90,7 @@ function MessagesContent() {
     const data = await res.json();
     if (res.ok) {
       setDmModalOpen(false);
-      await loadChannels();
-      setActiveId(data.channel.id);
+      await loadChannels(data.channel.id);
     }
   }
 
@@ -105,8 +110,7 @@ function MessagesContent() {
     setNewChOpen(false);
     setNewChName("");
     setNewChDesc("");
-    await loadChannels();
-    setActiveId(data.channel.id);
+    await loadChannels(data.channel.id);
   }
 
   const activeChannel = channels.find((c) => c.id === activeId);

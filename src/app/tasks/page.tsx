@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, LayoutGrid, List, Check, Flag, Search, Trash2, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -54,7 +54,10 @@ export default function TasksPage() {
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [newComment, setNewComment] = useState("");
 
+  const reqSeqRef = useRef(0);
+
   const loadTasks = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams();
     if (onlyMine) params.set("assignee", "me");
     if (priority) params.set("priority", priority);
@@ -67,8 +70,10 @@ export default function TasksPage() {
       setLoading(false);
     }
     const res = await fetch(`/api/tasks?${qs}`, { cache: "no-store" });
+    if (seq !== reqSeqRef.current) return;
     if (res.ok) {
       const data = await res.json();
+      if (seq !== reqSeqRef.current) return;
       const list = data.tasks || [];
       setCached(cacheKey, list);
       setTasks(list);

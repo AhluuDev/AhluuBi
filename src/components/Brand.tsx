@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Flag, X } from "lucide-react";
 import { getInitials, PROJECT_CATEGORY_LABELS, TASK_PRIORITY_LABELS } from "@/lib/utils";
@@ -106,6 +106,8 @@ export function PriorityBadge({ priority }: { priority: string }) {
   return <span className="text-mute text-[13px]">{TASK_PRIORITY_LABELS[priority] || priority}</span>;
 }
 
+let openModalCount = 0;
+
 export function Modal({
   open,
   onClose,
@@ -121,19 +123,25 @@ export function Modal({
   maxWidth?: number;
   children: React.ReactNode;
 }) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
-    const prevOverflow = document.body.style.overflow;
+    openModalCount += 1;
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) {
+        document.body.style.overflow = "";
+      }
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
   return createPortal(

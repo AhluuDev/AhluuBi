@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, Search, Briefcase, Mail, Phone, Building2, FileText } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -49,7 +49,10 @@ export function ClientsClient() {
   const [docType, setDocType] = useState("DEVIS");
   const [docAmount, setDocAmount] = useState("");
 
+  const reqSeqRef = useRef(0);
+
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams();
     if (statusFilter) params.set("status", statusFilter);
     if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
@@ -61,6 +64,7 @@ export function ClientsClient() {
       setLoading(false);
     }
     const res = await fetch(`/api/clients?${qs}`, { cache: "no-store" });
+    if (seq !== reqSeqRef.current) return;
     if (res.status === 403) {
       setDenied(true);
       setLoading(false);
@@ -68,6 +72,7 @@ export function ClientsClient() {
     }
     if (res.ok) {
       const data = await res.json();
+      if (seq !== reqSeqRef.current) return;
       const list = data.clients || [];
       setCached(cacheKey, list);
       setClients(list);

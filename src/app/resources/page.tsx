@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Search,
@@ -77,7 +77,10 @@ function ResourcesContent() {
     mimeType: "",
   });
 
+  const reqSeqRef = useRef(0);
+
   const loadResources = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams();
     if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
     if (type) params.set("type", type);
@@ -91,8 +94,10 @@ function ResourcesContent() {
       setLoading(false);
     }
     const res = await fetch(`/api/resources?${qs}`, { cache: "no-store" });
+    if (seq !== reqSeqRef.current) return;
     if (res.ok) {
       const data = await res.json();
+      if (seq !== reqSeqRef.current) return;
       const list = data.resources || [];
       setCached(cacheKey, list);
       setResources(list);

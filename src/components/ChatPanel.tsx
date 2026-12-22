@@ -55,13 +55,17 @@ export function ChatPanel({
   const [showSearch, setShowSearch] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const reqSeqRef = useRef(0);
 
   const loadMessages = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams({ channelId });
     if (debouncedSearchQ.trim()) params.set("q", debouncedSearchQ.trim());
     const res = await fetch(`/api/messages?${params.toString()}`, { cache: "no-store" });
+    if (seq !== reqSeqRef.current) return;
     if (res.ok) {
       const data = await res.json();
+      if (seq !== reqSeqRef.current) return;
       const list: ChatMessage[] = data.messages || [];
       if (!debouncedSearchQ.trim()) {
         setCached(`messages:${channelId}`, list);
@@ -69,6 +73,9 @@ export function ChatPanel({
       setMessages(list);
     }
   }, [channelId, debouncedSearchQ]);
+
+  const loadMessagesRef = useRef(loadMessages);
+  loadMessagesRef.current = loadMessages;
 
   useEffect(() => {
     loadMessages();
@@ -81,7 +88,7 @@ export function ChatPanel({
       if (pollTimer) return;
       pollTimer = setInterval(() => {
         if (document.visibilityState === "visible") {
-          loadMessages();
+          loadMessagesRef.current();
         }
       }, 5000);
     };
@@ -126,7 +133,7 @@ export function ChatPanel({
       es.close();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [channelId, loadMessages]);
+  }, [channelId]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
