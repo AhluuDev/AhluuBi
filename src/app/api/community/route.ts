@@ -219,9 +219,15 @@ export async function PATCH(req: NextRequest) {
         if (!sync.synced || typeof sync.followersCount !== "number") {
           return NextResponse.json({ account: existing, sync });
         }
+        const rawSlug = existing.handle.replace(/^@/, "").toLowerCase();
+        const shouldUpdateName =
+          !!sync.displayName && existing.displayName.toLowerCase() === rawSlug;
         const account = await prisma.socialAccount.update({
           where: { id: body.id },
-          data: { followersCount: sync.followersCount },
+          data: {
+            followersCount: sync.followersCount,
+            ...(shouldUpdateName ? { displayName: sync.displayName } : {}),
+          },
           include: {
             owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
             _count: { select: { posts: true } },

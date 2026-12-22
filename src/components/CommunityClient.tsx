@@ -122,6 +122,7 @@ export function CommunityClient() {
   const [accountToDelete, setAccountToDelete] = useState<SocialAccount | null>(null);
   const [savingAccount, setSavingAccount] = useState(false);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [syncErrors, setSyncErrors] = useState<Record<string, string>>({});
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [postForm, setPostForm] = useState({
     accountId: cached?.accounts?.[0]?.id || "",
@@ -308,13 +309,20 @@ export function CommunityClient() {
         return;
       }
       if (data.sync?.synced && typeof data.account?.followersCount === "number") {
+        setSyncErrors((prev) => {
+          const next = { ...prev };
+          delete next[acc.id];
+          return next;
+        });
         invalidateCached("community");
         toast(
-          `${acc.displayName} actualisé : ${data.account.followersCount.toLocaleString("fr-FR")} abonnés.`
+          `${data.account.displayName || acc.displayName} actualisé : ${data.account.followersCount.toLocaleString("fr-FR")} abonnés.`
         );
         await load();
       } else {
-        toast(data.sync?.reason || "Synchronisation indisponible pour ce compte.", "error");
+        const msg = data.sync?.reason || "Synchronisation indisponible pour ce compte.";
+        setSyncErrors((prev) => ({ ...prev, [acc.id]: msg }));
+        toast(msg, "error");
       }
     } finally {
       setRefreshingId(null);
@@ -521,6 +529,11 @@ export function CommunityClient() {
                   {!autoSync && (
                     <p className="text-[11px] text-mute">
                       Saisie manuelle (X ne publie pas le compteur sans API officielle).
+                    </p>
+                  )}
+                  {syncErrors[acc.id] && (
+                    <p className="text-[11px] font-semibold bg-yel border-2 border-ink rounded-lg px-2 py-1 text-ink">
+                      {syncErrors[acc.id]}
                     </p>
                   )}
                 </div>

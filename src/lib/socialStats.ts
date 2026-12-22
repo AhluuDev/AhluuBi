@@ -553,49 +553,10 @@ async function readHeadHtml(res: Response, maxBytes = 262_144): Promise<string> 
   return html;
 }
 
-async function fetchOpenGraphStats(parsed: ParsedSocialUrl): Promise<SocialSyncResult> {
-  const res = await fetch(parsed.url, {
-    headers: {
-      "User-Agent": OG_USER_AGENT,
-      "Accept-Language": "en-US,en;q=0.9,fr;q=0.8",
-      Accept: "text/html,application/xhtml+xml",
-    },
-    cache: "no-store",
-    signal: AbortSignal.timeout(7000),
-  });
-
-  if (!res.ok) {
-    return {
-      synced: false,
-      platform: parsed.platform,
-      handle: parsed.handle,
-      displayName: parsed.displayName,
-      reason: `${PLATFORM_NAMES[parsed.platform]} a refusé la lecture automatique (HTTP ${res.status}). Saisissez le nombre manuellement.`,
-    };
-  }
-
-  try {
-    const finalHost = new URL(res.url).hostname.toLowerCase();
-    if (!PLATFORM_ALLOWED_HOSTS[parsed.platform].has(finalHost)) {
-      return {
-        synced: false,
-        platform: parsed.platform,
-        handle: parsed.handle,
-        displayName: parsed.displayName,
-        reason: `Redirection inattendue sur ${PLATFORM_NAMES[parsed.platform]}. Saisissez le nombre manuellement.`,
-      };
-    }
-  } catch {
-    return {
-      synced: false,
-      platform: parsed.platform,
-      handle: parsed.handle,
-      displayName: parsed.displayName,
-      reason: `Réponse ${PLATFORM_NAMES[parsed.platform]} invalide.`,
-    };
-  }
-
-  const html = await readHeadHtml(res);
+function extractFollowersFromOpenGraph(
+  parsed: ParsedSocialUrl,
+  html: string
+): { displayName: string; followersCount: number | null; hasOgDesc: boolean } {
   const ogTitle = extractMetaContent(html, ["og:title", "twitter:title"]);
   const ogDesc = extractMetaContent(html, ["og:description", "description", "twitter:description"]);
 
@@ -626,16 +587,91 @@ async function fetchOpenGraphStats(parsed: ParsedSocialUrl): Promise<SocialSyncR
       if (m?.[1]) {
         const count = parseCompactCount(m[1]);
         if (count !== null) {
-          return {
-            synced: true,
-            platform: parsed.platform,
-            handle: parsed.handle,
-            displayName,
-            followersCount: count,
-            source: `${PLATFORM_NAMES[parsed.platform]}`,
-          };
+          return { displayName, followersCount: count, hasOgDesc: true };
         }
       }
+    }
+  }
+
+  return { displayName, followersCount: null, hasOgDesc: !!ogDesc };
+}
+
+async function fetchOpenGraphStats(parsed: ParsedSocialUrl): Promise<SocialSyncResult> {
+  const userAgents = [OG_USER_AGENT, "Mozilla/5.0"];
+  let lastDisplayName = parsed.displayName;
+  let lastDetail = "";
+
+  for (const ua of userAgents) {
+    try {
+      const res = await fetch(parsed.url, {
+        headers: {
+          "User-Agent": ua,
+          "Accept-Language": "en-US,en;q=0.9,fr;q=0.8",
+          Accept: "text/html,application/xhtml+xml",
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(6000),
+      });
+
+      if (!res.ok) {
+        lastDetail = `HTTP ${res.status}`;
+        console.warn("[socialStats] OG non-OK", {
+          platform: parsed.platform,
+          handle: parsed.handle,
+          status: res.status,
+          ua: ua.slice(0, 20),
+        });
+        continue;
+      }
+
+      let finalHost = "";
+      try {
+        finalHost = new URL(res.url).hostname.toLowerCase();
+        if (!PLATFORM_ALLOWED_HOSTS[parsed.platform].has(finalHost)) {
+          lastDetail = `redirect:${finalHost}`;
+          console.warn("[socialStats] OG unexpected host", {
+            platform: parsed.platform,
+            finalHost,
+          });
+          continue;
+        }
+      } catch {
+        lastDetail = "invalid-url";
+        continue;
+      }
+
+      const html = await readHeadHtml(res);
+      const extracted = extractFollowersFromOpenGraph(parsed, html);
+      lastDisplayName = extracted.displayName;
+
+      if (extracted.followersCount !== null) {
+        return {
+          synced: true,
+          platform: parsed.platform,
+          handle: parsed.handle,
+          displayName: extracted.displayName,
+          followersCount: extracted.followersCount,
+          source: PLATFORM_NAMES[parsed.platform],
+        };
+      }
+
+      lastDetail = extracted.hasOgDesc ? "og-desc-no-count" : "no-og-desc";
+      console.warn("[socialStats] OG missing count", {
+        platform: parsed.platform,
+        handle: parsed.handle,
+        finalHost,
+        headBytes: html.length,
+        hasOgDesc: extracted.hasOgDesc,
+        ua: ua.slice(0, 20),
+      });
+    } catch (err) {
+      lastDetail = err instanceof Error ? err.name : "fetch-error";
+      console.warn("[socialStats] OG fetch error", {
+        platform: parsed.platform,
+        handle: parsed.handle,
+        ua: ua.slice(0, 20),
+        err: lastDetail,
+      });
     }
   }
 
@@ -643,8 +679,8 @@ async function fetchOpenGraphStats(parsed: ParsedSocialUrl): Promise<SocialSyncR
     synced: false,
     platform: parsed.platform,
     handle: parsed.handle,
-    displayName,
-    reason: `Compteur non exposé publiquement par ${PLATFORM_NAMES[parsed.platform]} depuis le serveur. Vous pouvez le saisir manuellement.`,
+    displayName: lastDisplayName,
+    reason: `Compteur non exposé publiquement par ${PLATFORM_NAMES[parsed.platform]} depuis le serveur (${lastDetail || "bloqué"}). Vous pouvez le saisir manuellement.`,
   };
 }
 
