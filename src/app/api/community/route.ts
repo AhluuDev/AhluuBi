@@ -9,6 +9,11 @@ import {
   parseSocialUrl,
   type SocialSyncResult,
 } from "@/lib/socialStats";
+import {
+  computeFollowerStats,
+  ensureFollowerSnapshotTable,
+  recordFollowerSnapshot,
+} from "@/lib/socialSnapshots";
 
 export async function GET() {
   const auth = await requireCommunityAccess();
@@ -34,10 +39,12 @@ export async function GET() {
   const totalFollowers = accounts.reduce((acc, a) => acc + a.followersCount, 0);
   const totalViews = posts.reduce((acc, p) => acc + p.views, 0);
   const totalEngagement = posts.reduce((acc, p) => acc + p.likes + p.commentsCount + p.shares, 0);
+  const followerStats = await computeFollowerStats(accounts);
 
   return NextResponse.json({
     accounts,
     posts,
+    followerStats,
     stats: {
       totalFollowers,
       totalViews,
@@ -167,6 +174,9 @@ export async function POST(req: NextRequest) {
           _count: { select: { posts: true } },
         },
       });
+      await recordFollowerSnapshot(account.id, account.followersCount).catch((err) => {
+        console.warn("[socialSnapshots] create snapshot failed", err);
+      });
       return NextResponse.json({ account, sync }, { status: 201 });
     }
 
@@ -233,6 +243,19 @@ export async function PATCH(req: NextRequest) {
             _count: { select: { posts: true } },
           },
         });
+        if (sync.followersCount !== existing.followersCount) {
+          await ensureFollowerSnapshotTable()
+            .then(async () => {
+              const existingCount = await prisma.socialFollowerSnapshot.count({
+                where: { accountId: existing.id },
+              });
+              if (existingCount === 0) {
+                await recordFollowerSnapshot(existing.id, existing.followersCount);
+              }
+              await recordFollowerSnapshot(existing.id, sync.followersCount!);
+            })
+            .catch((err) => console.warn("[socialSnapshots] refresh snapshot failed", err));
+        }
         return NextResponse.json({ account, sync });
       }
 
@@ -310,6 +333,19 @@ export async function PATCH(req: NextRequest) {
           _count: { select: { posts: true } },
         },
       });
+      if (account.followersCount !== existingBeforeEdit.followersCount) {
+        await ensureFollowerSnapshotTable()
+          .then(async () => {
+            const existingCount = await prisma.socialFollowerSnapshot.count({
+              where: { accountId: account.id },
+            });
+            if (existingCount === 0) {
+              await recordFollowerSnapshot(account.id, existingBeforeEdit.followersCount);
+            }
+            await recordFollowerSnapshot(account.id, account.followersCount);
+          })
+          .catch((err) => console.warn("[socialSnapshots] edit snapshot failed", err));
+      }
       return NextResponse.json({ account, sync });
     }
 

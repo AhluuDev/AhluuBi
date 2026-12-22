@@ -567,7 +567,18 @@ model SocialAccount {
   updatedAt      DateTime @updatedAt
   createdAt      DateTime @default(now())
 
-  posts SocialPost[]
+  posts     SocialPost[]
+  snapshots SocialFollowerSnapshot[]
+}
+
+model SocialFollowerSnapshot {
+  id             String        @id @default(cuid())
+  accountId      String
+  account        SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  followersCount Int
+  recordedAt     DateTime      @default(now())
+
+  @@index([accountId, recordedAt])
 }
 
 model SocialPost {

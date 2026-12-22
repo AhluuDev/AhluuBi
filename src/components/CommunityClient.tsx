@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Plus,
   ExternalLink,
@@ -18,6 +18,8 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { CardGridSkeleton, Modal } from "@/components/Brand";
 import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
+import { FollowerStatsPanel } from "@/components/FollowerStatsPanel";
+import type { FollowerStatsPayload } from "@/lib/socialSnapshots";
 import { isPlatformAutoSyncSupported, parseSocialUrl } from "@/lib/socialStats";
 import { formatDateTime, POST_STATUS_LABELS, SOCIAL_PLATFORM_LABELS } from "@/lib/utils";
 
@@ -89,6 +91,7 @@ interface SocialPost {
 interface CommunityPayload {
   accounts: SocialAccount[];
   posts: SocialPost[];
+  followerStats?: FollowerStatsPayload;
   stats: {
     totalFollowers: number;
     totalViews: number;
@@ -99,11 +102,21 @@ interface CommunityPayload {
   };
 }
 
+const EMPTY_FOLLOWER_STATS: FollowerStatsPayload = {
+  breakdown: [],
+  history: [],
+  totalDelta: null,
+  topAccount: null,
+};
+
 export function CommunityClient() {
   const { toast } = useAuth();
   const cached = getCached<CommunityPayload>("community");
   const [accounts, setAccounts] = useState<SocialAccount[]>(cached?.accounts || []);
   const [posts, setPosts] = useState<SocialPost[]>(cached?.posts || []);
+  const [followerStats, setFollowerStats] = useState<FollowerStatsPayload>(
+    cached?.followerStats || EMPTY_FOLLOWER_STATS
+  );
   const [stats, setStats] = useState(
     cached?.stats || {
       totalFollowers: 0,
@@ -125,7 +138,6 @@ export function CommunityClient() {
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [syncErrors, setSyncErrors] = useState<Record<string, string>>({});
   const [deletingAccount, setDeletingAccount] = useState(false);
-  const autoSyncedIdsRef = useRef<Set<string>>(new Set());
   const [postForm, setPostForm] = useState({
     accountId: cached?.accounts?.[0]?.id || "",
     title: "",
@@ -138,6 +150,7 @@ export function CommunityClient() {
     handle: "",
     displayName: "",
     url: "",
+    followersCount: "",
   });
 
   const load = useCallback(async () => {
@@ -152,6 +165,7 @@ export function CommunityClient() {
       setCached("community", data);
       setAccounts(data.accounts || []);
       setPosts(data.posts || []);
+      setFollowerStats(data.followerStats || EMPTY_FOLLOWER_STATS);
       setStats(data.stats);
       if (data.accounts?.[0]) {
         setPostForm((f) => (f.accountId ? f : { ...f, accountId: data.accounts[0].id }));
@@ -163,40 +177,6 @@ export function CommunityClient() {
   useEffect(() => {
     load();
   }, [load]);
-
-  // One-shot background sync for accounts still at 0 followers with a supported URL
-  useEffect(() => {
-    const pending = accounts.filter(
-      (a) =>
-        a.url &&
-        a.followersCount === 0 &&
-        isPlatformAutoSyncSupported(a.platform) &&
-        !autoSyncedIdsRef.current.has(a.id)
-    );
-    if (!pending.length) return;
-    pending.forEach((acc) => {
-      autoSyncedIdsRef.current.add(acc.id);
-      (async () => {
-        setRefreshingId(acc.id);
-        try {
-          const res = await fetch("/api/community", {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ kind: "account", id: acc.id, refreshStats: true }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (res.ok && data.sync?.synced && typeof data.account?.followersCount === "number") {
-            invalidateCached("community");
-            await load();
-          } else if (data.sync?.reason) {
-            setSyncErrors((prev) => ({ ...prev, [acc.id]: data.sync.reason }));
-          }
-        } finally {
-          setRefreshingId((cur) => (cur === acc.id ? null : cur));
-        }
-      })();
-    });
-  }, [accounts, load]);
 
   async function createPost(e: React.FormEvent) {
     e.preventDefault();
@@ -220,6 +200,7 @@ export function CommunityClient() {
       handle: "",
       displayName: "",
       url: "",
+      followersCount: "",
     });
     setAccountOpen(true);
   }
@@ -231,6 +212,7 @@ export function CommunityClient() {
       handle: acc.handle,
       displayName: acc.displayName,
       url: acc.url || "",
+      followersCount: String(acc.followersCount),
     });
     setAccountOpen(true);
   }
@@ -253,6 +235,9 @@ export function CommunityClient() {
     e.preventDefault();
     setSavingAccount(true);
     try {
+      const followersVal =
+        accForm.followersCount.trim() === "" ? null : Number(accForm.followersCount);
+
       if (editingAccount) {
         const res = await fetch("/api/community", {
           method: "PATCH",
@@ -264,6 +249,7 @@ export function CommunityClient() {
             handle: accForm.handle,
             displayName: accForm.displayName,
             url: accForm.url.trim() || null,
+            followersCount: followersVal ?? 0,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -271,17 +257,13 @@ export function CommunityClient() {
           toast(data.error || "Modification impossible.", "error");
           return;
         }
+        setSyncErrors((prev) => {
+          const next = { ...prev };
+          delete next[editingAccount.id];
+          return next;
+        });
         invalidateCached("community");
-        if (data.sync?.synced && typeof data.account?.followersCount === "number") {
-          toast(
-            `Compte mis à jour — ${data.account.followersCount.toLocaleString("fr-FR")} abonnés récupérés.`
-          );
-        } else if (data.sync?.reason) {
-          setSyncErrors((prev) => ({ ...prev, [editingAccount.id]: data.sync.reason }));
-          toast(`Compte mis à jour. ${data.sync.reason}`);
-        } else {
-          toast("Compte mis à jour.");
-        }
+        toast("Compte mis à jour.");
         setAccountOpen(false);
         setEditingAccount(null);
         await load();
@@ -297,7 +279,7 @@ export function CommunityClient() {
           handle: accForm.handle.trim() || undefined,
           displayName: accForm.displayName.trim() || undefined,
           url: accForm.url.trim() || null,
-          followersCount: null,
+          followersCount: followersVal,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -310,10 +292,7 @@ export function CommunityClient() {
         toast(
           `Compte ajouté — ${data.account.followersCount.toLocaleString("fr-FR")} abonnés récupérés (${data.sync.source}).`
         );
-      } else if (data.sync?.reason) {
-        if (data.account?.id) {
-          setSyncErrors((prev) => ({ ...prev, [data.account.id]: data.sync.reason }));
-        }
+      } else if (data.sync?.reason && followersVal === null) {
         toast(`Compte ajouté. ${data.sync.reason}`);
       } else {
         toast("Compte réseau social ajouté !");
@@ -324,6 +303,7 @@ export function CommunityClient() {
         handle: "",
         displayName: "",
         url: "",
+        followersCount: "",
       });
       await load();
     } finally {
@@ -572,6 +552,12 @@ export function CommunityClient() {
           </div>
         </section>
 
+        {/* Follower statistics */}
+        <FollowerStatsPanel
+          followerStats={followerStats}
+          totalFollowers={stats.totalFollowers}
+        />
+
         {/* Editorial calendar */}
         <section className="brut-card p-5 space-y-3">
           <h2 className="text-lg font-bold">Calendrier éditorial & publications ({posts.length})</h2>
@@ -664,8 +650,8 @@ export function CommunityClient() {
         title={editingAccount ? "Modifier le compte social" : "Ajouter un compte social"}
         subtitle={
           editingAccount
-            ? "Mettez à jour l’URL, le handle ou le nom du compte."
-            : "Collez simplement l’URL du profil."
+            ? "Mettez à jour l’URL, le nom ou le nombre d’abonnés."
+            : "Collez l’URL du profil et indiquez le nombre d’abonnés (ou laissez vide pour auto-sync GitHub / YouTube)."
         }
       >
         <form onSubmit={saveAccount} className="space-y-4">
@@ -722,6 +708,19 @@ export function CommunityClient() {
               value={accForm.displayName}
               onChange={(e) => setAccForm({ ...accForm, displayName: e.target.value })}
               placeholder="AhluuDev"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-bold mb-1">
+              Abonnés {!editingAccount && <span className="text-mute font-normal">(optionnel)</span>}
+            </label>
+            <input
+              type="number"
+              min={0}
+              className="brut-field"
+              value={accForm.followersCount}
+              onChange={(e) => setAccForm({ ...accForm, followersCount: e.target.value })}
+              placeholder="Ex. 7, 150, 1200..."
             />
           </div>
           <div className="flex justify-end gap-2">
