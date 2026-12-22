@@ -53,6 +53,7 @@ export default function TasksPage() {
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [newComment, setNewComment] = useState("");
+  const [assigneeOptions, setAssigneeOptions] = useState<{ id: string; fullName: string }[]>([]);
 
   const reqSeqRef = useRef(0);
 
@@ -87,11 +88,64 @@ export default function TasksPage() {
 
   async function openTaskDetail(task: TaskItem) {
     setSelectedTask(task);
-    const res = await fetch(`/api/tasks/${task.id}`);
-    if (res.ok) {
-      const data = await res.json();
+    setAssigneeOptions([]);
+    const [taskRes, optRes] = await Promise.all([
+      fetch(`/api/tasks/${task.id}`),
+      task.project?.id
+        ? fetch(`/api/projects/${task.project.id}`)
+        : fetch("/api/members"),
+    ]);
+    if (taskRes.ok) {
+      const data = await taskRes.json();
       setComments(data.comments || []);
     }
+    if (optRes.ok) {
+      const d = await optRes.json();
+      if (task.project?.id && d.project) {
+        const seen = new Set<string>();
+        const opts: { id: string; fullName: string }[] = [];
+        if (d.project.lead && !seen.has(d.project.lead.id)) {
+          seen.add(d.project.lead.id);
+          opts.push({ id: d.project.lead.id, fullName: d.project.lead.fullName });
+        }
+        for (const m of d.project.members || []) {
+          if (m?.user && !seen.has(m.user.id)) {
+            seen.add(m.user.id);
+            opts.push({ id: m.user.id, fullName: m.user.fullName });
+          }
+        }
+        setAssigneeOptions(opts);
+      } else {
+        setAssigneeOptions(
+          (d.members || []).map((m: { id: string; fullName: string }) => ({
+            id: m.id,
+            fullName: m.fullName,
+          }))
+        );
+      }
+    }
+  }
+
+  async function updateTaskFields(
+    taskId: string,
+    payload: { assigneeId?: string | null; priority?: string; dueDate?: string | null },
+    successMsg?: string
+  ) {
+    const res = await fetch(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || "Mise à jour impossible.", "error");
+      return;
+    }
+    if (d.task) {
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...d.task } : t)));
+      setSelectedTask((s) => (s && s.id === taskId ? { ...s, ...d.task } : s));
+    }
+    if (successMsg) toast(successMsg);
   }
 
   async function moveTask(taskId: string, nextStatus: string) {
@@ -438,18 +492,75 @@ export default function TasksPage() {
               </p>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="bg-white border border-line rounded-xl p-2.5">
-                <p className="text-mute font-semibold">Responsable</p>
-                <p className="font-bold mt-0.5">{selectedTask.assignee?.fullName || "Non assignée"}</p>
+                <label htmlFor="task-detail-assignee" className="block text-mute font-semibold mb-1">
+                  Responsable
+                </label>
+                <select
+                  id="task-detail-assignee"
+                  value={selectedTask.assignee?.id || ""}
+                  onChange={(e) =>
+                    updateTaskFields(
+                      selectedTask.id,
+                      { assigneeId: e.target.value || null },
+                      "Responsable mis à jour !"
+                    )
+                  }
+                  className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
+                >
+                  <option value="">Non assignée</option>
+                  {selectedTask.assignee &&
+                    !assigneeOptions.some((m) => m.id === selectedTask.assignee!.id) && (
+                      <option value={selectedTask.assignee.id}>
+                        {selectedTask.assignee.fullName}
+                      </option>
+                    )}
+                  {assigneeOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.fullName}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="bg-white border border-line rounded-xl p-2.5">
-                <p className="text-mute font-semibold">Priorité</p>
-                <p className="font-bold mt-0.5">{TASK_PRIORITY_LABELS[selectedTask.priority]}</p>
+                <label htmlFor="task-detail-priority" className="block text-mute font-semibold mb-1">
+                  Priorité
+                </label>
+                <select
+                  id="task-detail-priority"
+                  value={selectedTask.priority}
+                  onChange={(e) =>
+                    updateTaskFields(
+                      selectedTask.id,
+                      { priority: e.target.value },
+                      "Priorité mise à jour !"
+                    )
+                  }
+                  className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
+                >
+                  <option value="HAUTE">Haute</option>
+                  <option value="MOYENNE">Moyenne</option>
+                  <option value="BASSE">Basse</option>
+                </select>
               </div>
               <div className="bg-white border border-line rounded-xl p-2.5">
-                <p className="text-mute font-semibold">Échéance</p>
-                <p className="font-bold mt-0.5">{formatShortDate(selectedTask.dueDate)}</p>
+                <label htmlFor="task-detail-due" className="block text-mute font-semibold mb-1">
+                  Échéance
+                </label>
+                <input
+                  id="task-detail-due"
+                  type="date"
+                  value={selectedTask.dueDate ? selectedTask.dueDate.slice(0, 10) : ""}
+                  onChange={(e) =>
+                    updateTaskFields(
+                      selectedTask.id,
+                      { dueDate: e.target.value || null },
+                      "Échéance mise à jour !"
+                    )
+                  }
+                  className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
+                />
               </div>
             </div>
 

@@ -58,11 +58,12 @@ export async function PATCH(
   const existing = await prisma.task.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: "Tâche introuvable." }, { status: 404 });
 
+  let projectAccess: Awaited<ReturnType<typeof getProjectAccess>> | null = null;
   if (existing.projectId) {
-    const access = await getProjectAccess(auth.user, existing.projectId);
-    if (!access.canEdit) {
+    projectAccess = await getProjectAccess(auth.user, existing.projectId);
+    if (!projectAccess.canEdit) {
       return NextResponse.json(
-        { error: access.isClosed ? "Projet clôturé (lecture seule)." : "Permission insuffisante." },
+        { error: projectAccess.isClosed ? "Projet clôturé (lecture seule)." : "Permission insuffisante." },
         { status: 403 }
       );
     }
@@ -73,6 +74,31 @@ export async function PATCH(
     const parsed = updateTaskSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
+    }
+
+    const nextAssigneeId =
+      parsed.data.assigneeId === undefined
+        ? undefined
+        : parsed.data.assigneeId?.trim() || null;
+
+    if (nextAssigneeId && projectAccess?.project) {
+      const targetUser = await prisma.user.findUnique({
+        where: { id: nextAssigneeId },
+        select: { id: true, role: true, status: true },
+      });
+      if (!targetUser || targetUser.status !== "ACTIF") {
+        return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
+      }
+      const isProjectMember =
+        targetUser.role === "ADMIN" ||
+        projectAccess.project.leadId === nextAssigneeId ||
+        projectAccess.project.members.some((m) => m.userId === nextAssigneeId);
+      if (!isProjectMember) {
+        return NextResponse.json(
+          { error: "Ce membre ne fait pas partie du projet. Ajoutez-le d'abord aux participants du projet." },
+          { status: 400 }
+        );
+      }
     }
 
     const updated = await prisma.task.update({
@@ -87,7 +113,7 @@ export async function PATCH(
             }
           : {}),
         ...(parsed.data.priority !== undefined ? { priority: parsed.data.priority } : {}),
-        ...(parsed.data.assigneeId !== undefined ? { assigneeId: parsed.data.assigneeId || null } : {}),
+        ...(nextAssigneeId !== undefined ? { assigneeId: nextAssigneeId } : {}),
         ...(parsed.data.dueDate !== undefined
           ? { dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null }
           : {}),
@@ -111,12 +137,12 @@ export async function PATCH(
     }
 
     if (
-      parsed.data.assigneeId &&
-      parsed.data.assigneeId !== existing.assigneeId &&
-      parsed.data.assigneeId !== auth.user.id
+      nextAssigneeId &&
+      nextAssigneeId !== existing.assigneeId &&
+      nextAssigneeId !== auth.user.id
     ) {
       await createNotification({
-        userId: parsed.data.assigneeId,
+        userId: nextAssigneeId,
         type: "TASK_ASSIGNED",
         title: "Tâche assignée",
         content: `${auth.user.fullName} vous a assigné : « ${updated.title} ».`,

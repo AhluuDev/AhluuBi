@@ -235,6 +235,25 @@ export function ProjectDetailClient() {
     loadProject();
   }
 
+  async function assignTask(taskId: string, assigneeId: string) {
+    if (!perms.canEdit) {
+      toast("Projet en lecture seule ou permission insuffisante.", "error");
+      return;
+    }
+    const res = await fetch(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assigneeId: assigneeId || null }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || "Assignation impossible.", "error");
+      return;
+    }
+    toast("Responsable mis à jour !");
+    loadProject();
+  }
+
   async function openAddMember() {
     setMemberModalOpen(true);
     const res = await fetch("/api/members");
@@ -670,17 +689,33 @@ export function ProjectDetailClient() {
                           <span className="text-mute">{formatShortDate(task.dueDate)}</span>
                         </div>
                         {perms.canEdit && (
-                          <select
-                            value={task.status}
-                            onChange={(e) => moveTask(task.id, e.target.value)}
-                            className="w-full text-[11px] font-bold border border-ink rounded-lg px-2 py-1 bg-white"
-                          >
-                            {KANBAN_COLS.map((c) => (
-                              <option key={c.key} value={c.key}>
-                                {c.label}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="space-y-1.5">
+                            <select
+                              aria-label={`Responsable de ${task.title}`}
+                              value={task.assignee?.id || ""}
+                              onChange={(e) => assignTask(task.id, e.target.value)}
+                              className="w-full text-[11px] font-semibold border border-line rounded-lg px-2 py-1 bg-white"
+                            >
+                              <option value="">Non assignée</option>
+                              {project.members.map((m) => (
+                                <option key={m.userId} value={m.userId}>
+                                  {m.user.fullName}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              aria-label={`Statut de ${task.title}`}
+                              value={task.status}
+                              onChange={(e) => moveTask(task.id, e.target.value)}
+                              className="w-full text-[11px] font-bold border border-ink rounded-lg px-2 py-1 bg-white"
+                            >
+                              {KANBAN_COLS.map((c) => (
+                                <option key={c.key} value={c.key}>
+                                  {c.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         )}
                       </div>
                     ))}

@@ -79,20 +79,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let projectAccess: Awaited<ReturnType<typeof getProjectAccess>> | null = null;
     if (parsed.data.projectId) {
-      const access = await getProjectAccess(auth.user, parsed.data.projectId);
-      if (!access.project) {
+      projectAccess = await getProjectAccess(auth.user, parsed.data.projectId);
+      if (!projectAccess.project) {
         return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
       }
-      if (!access.canEdit) {
+      if (!projectAccess.canEdit) {
         return NextResponse.json(
-          { error: access.isClosed ? "Projet clôturé (lecture seule)." : "Permission insuffisante." },
+          { error: projectAccess.isClosed ? "Projet clôturé (lecture seule)." : "Permission insuffisante." },
           { status: 403 }
         );
       }
     }
 
-    const assigneeId = parsed.data.assigneeId || auth.user.id;
+    const assigneeId = parsed.data.assigneeId?.trim() || null;
+    if (assigneeId && projectAccess?.project) {
+      const targetUser = await prisma.user.findUnique({
+        where: { id: assigneeId },
+        select: { id: true, role: true, status: true },
+      });
+      if (!targetUser || targetUser.status !== "ACTIF") {
+        return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
+      }
+      const isProjectMember =
+        targetUser.role === "ADMIN" ||
+        projectAccess.project.leadId === assigneeId ||
+        projectAccess.project.members.some((m) => m.userId === assigneeId);
+      if (!isProjectMember) {
+        return NextResponse.json(
+          { error: "Ce membre ne fait pas partie du projet. Ajoutez-le d'abord aux participants du projet." },
+          { status: 400 }
+        );
+      }
+    }
+
     const task = await prisma.task.create({
       data: {
         projectId: parsed.data.projectId || null,
