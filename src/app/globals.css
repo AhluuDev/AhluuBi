@@ -374,23 +374,23 @@ h3,
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 24px;
-    animation: ahluu-modal-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: ahluu-modal-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .page-enter {
-    animation: ahluu-page-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: ahluu-page-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .drawer-backdrop {
-    animation: ahluu-fade-in 0.14s ease-out both;
+    animation: ahluu-fade-in 0.14s ease-out backwards;
   }
 
   .drawer-panel {
-    animation: ahluu-drawer-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: ahluu-drawer-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .toast-enter {
-    animation: ahluu-toast-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: ahluu-toast-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .brut-cb-done {
