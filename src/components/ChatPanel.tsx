@@ -55,7 +55,72 @@ export function ChatPanel({
   const [showSearch, setShowSearch] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const reqSeqRef = useRef(0);
+
+  const [mentionPseudos, setMentionPseudos] = useState<string[]>(
+    () => getCached<string[]>("chat-mention-pseudos") || []
+  );
+  const [mentionRange, setMentionRange] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+
+  useEffect(() => {
+    fetch("/api/members")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d?.members) return;
+        const pseudos = Array.from(
+          new Set(
+            (d.members as { pseudo: string }[])
+              .map((m) => m.pseudo)
+              .filter(Boolean)
+          )
+        ).sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
+        setCached("chat-mention-pseudos", pseudos);
+        setMentionPseudos(pseudos);
+      })
+      .catch(() => {
+        // ignore transient mention fetch errors
+      });
+  }, []);
+
+  const filteredMentions = mentionRange
+    ? mentionPseudos.filter((p) =>
+        p.toLowerCase().includes(mentionRange.query.toLowerCase())
+      )
+    : [];
+
+  function updateMentionState(value: string, cursorPos: number | null) {
+    const pos = cursorPos ?? value.length;
+    const beforeCursor = value.slice(0, pos);
+    const match = beforeCursor.match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
+    if (!match) {
+      setMentionRange(null);
+      return;
+    }
+    const query = match[1];
+    const start = pos - query.length - 1;
+    setMentionRange({ start, end: pos, query });
+    setMentionIndex(0);
+  }
+
+  function insertMention(pseudo: string) {
+    if (!mentionRange) return;
+    const before = text.slice(0, mentionRange.start);
+    const after = text.slice(mentionRange.end);
+    const insertion = `@${pseudo} `;
+    const nextText = `${before}${insertion}${after}`;
+    setText(nextText);
+    setMentionRange(null);
+    setMentionIndex(0);
+    const nextCursor = before.length + insertion.length;
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  }
 
   const loadMessages = useCallback(async () => {
     const seq = ++reqSeqRef.current;
@@ -186,6 +251,7 @@ export function ChatPanel({
         prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
       );
       setText("");
+      setMentionRange(null);
       setReplyTo(null);
       setAttachments([]);
     } finally {
@@ -480,13 +546,70 @@ export function ChatPanel({
           >
             <Paperclip size={17} />
           </button>
-          <input
-            type="text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Écrire un message (@pseudo pour mentionner)..."
-            className="brut-field"
-          />
+          <div className="relative flex-1 min-w-0">
+            {mentionRange && filteredMentions.length > 0 && (
+              <div
+                role="listbox"
+                aria-label="Suggestions de mention"
+                className="absolute bottom-full left-0 right-0 mb-2 z-30 max-h-[220px] overflow-y-auto bg-white border-2 border-ink rounded-xl shadow-brut p-1"
+              >
+                {filteredMentions.map((pseudo, idx) => (
+                  <button
+                    key={pseudo}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === mentionIndex}
+                    onMouseEnter={() => setMentionIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertMention(pseudo);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-lg text-sm font-bold transition-colors ${
+                      idx === mentionIndex ? "bg-yel text-ink" : "text-ink hover:bg-tint"
+                    }`}
+                  >
+                    @{pseudo}
+                  </button>
+                ))}
+              </div>
+            )}
+            <input
+              ref={inputRef}
+              type="text"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                updateMentionState(e.target.value, e.target.selectionStart);
+              }}
+              onClick={(e) => {
+                updateMentionState(e.currentTarget.value, e.currentTarget.selectionStart);
+              }}
+              onKeyUp={(e) => {
+                if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+                  updateMentionState(e.currentTarget.value, e.currentTarget.selectionStart);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (!mentionRange || filteredMentions.length === 0) return;
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIndex((i) => (i + 1) % filteredMentions.length);
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIndex((i) => (i - 1 + filteredMentions.length) % filteredMentions.length);
+                } else if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  insertMention(filteredMentions[mentionIndex]);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMentionRange(null);
+                }
+              }}
+              onBlur={() => setMentionRange(null)}
+              placeholder="Écrire un message (@pseudo pour mentionner)..."
+              className="brut-field"
+            />
+          </div>
           <button type="submit" disabled={sending || uploading} className="brut-btn !px-4">
             <Send size={16} />
             <span className="hidden sm:inline">Envoyer</span>
