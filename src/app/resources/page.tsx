@@ -17,6 +17,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CardGridSkeleton, EmptyState, Modal, PageLoader } from "@/components/Brand";
+import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
 import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { formatRelative, getGoogleDriveEmbedUrl } from "@/lib/utils";
 
@@ -29,6 +30,8 @@ interface ResourceItem {
   tags: string[];
   fileUrl: string | null;
   fileName: string | null;
+  fileSize?: number | null;
+  mimeType?: string | null;
   externalUrl: string | null;
   noteContent: string | null;
   isFavorite: boolean;
@@ -62,6 +65,7 @@ function ResourcesContent() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<ResourceItem | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const [uploading, setUploading] = useState(false);
   const [form, setForm] = useState({
     title: "",
@@ -362,16 +366,31 @@ function ResourcesContent() {
             )}
             <div className="flex items-center justify-between pt-3 border-t border-line gap-2 flex-wrap">
               <div className="flex items-center gap-2">
-                {(selected.fileUrl || selected.externalUrl) && (
+                {selected.fileUrl ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewFile({
+                        name: selected.fileName || selected.title,
+                        url: selected.fileUrl!,
+                        mimeType: selected.mimeType,
+                        size: selected.fileSize,
+                      })
+                    }
+                    className="brut-btn brut-btn-sm"
+                  >
+                    Aperçu / Télécharger
+                  </button>
+                ) : selected.externalUrl ? (
                   <a
-                    href={selected.fileUrl || selected.externalUrl || "#"}
+                    href={selected.externalUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="brut-btn brut-btn-sm"
                   >
                     Ouvrir la ressource <ExternalLink size={14} />
                   </a>
-                )}
+                ) : null}
                 <button
                   type="button"
                   onClick={() => toggleFavorite(selected.id)}
@@ -504,6 +523,7 @@ function ResourcesContent() {
           </div>
         </form>
       </Modal>
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 }
