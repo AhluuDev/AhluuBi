@@ -560,7 +560,7 @@ export function CommunityClient() {
         subtitle={
           editingAccount
             ? "Mettez à jour l’URL, le nom ou le nombre d’abonnés."
-            : "Collez simplement l’URL du profil : la plateforme, le handle et les abonnés (GitHub / YouTube) sont récupérés automatiquement."
+            : "Collez simplement l’URL du profil : la plateforme, le handle et les abonnés sont récupérés automatiquement (sauf X / Twitter)."
         }
       >
         <form onSubmit={saveAccount} className="space-y-4">
@@ -571,7 +571,7 @@ export function CommunityClient() {
               className="brut-field"
               value={accForm.url}
               onChange={(e) => handleUrlChange(e.target.value)}
-              placeholder="https://github.com/AhluuDev ou https://youtube.com/@..."
+              placeholder="https://www.instagram.com/ahluu_dev ou https://github.com/AhluuDev"
             />
             {(() => {
               const detected = accForm.url.trim() ? parseSocialUrl(accForm.url) : null;
@@ -585,7 +585,7 @@ export function CommunityClient() {
                 >
                   {auto
                     ? `${SOCIAL_PLATFORM_LABELS[detected.platform]} détecté (${detected.handle}) — abonnés récupérés automatiquement si le champ Abonnés reste vide.`
-                    : `${SOCIAL_PLATFORM_LABELS[detected.platform]} détecté (${detected.handle}) — cette plateforme bloque la lecture auto sans API officielle : saisissez le nombre d’abonnés manuellement.`}
+                    : `${SOCIAL_PLATFORM_LABELS[detected.platform]} détecté (${detected.handle}) — X ne publie pas le compteur sans API officielle : saisissez le nombre d’abonnés manuellement.`}
                 </p>
               );
             })()}
@@ -635,7 +635,7 @@ export function CommunityClient() {
                 className="brut-field"
                 value={accForm.followersCount}
                 onChange={(e) => setAccForm({ ...accForm, followersCount: e.target.value })}
-                placeholder={editingAccount ? "0" : "Auto (GitHub / YouTube)"}
+                placeholder={editingAccount ? "0" : "Auto si vide"}
               />
             </div>
             <div>

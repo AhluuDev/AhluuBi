@@ -124,11 +124,11 @@ export async function POST(req: NextRequest) {
         detected?.handle ||
         ""
       ).trim();
+      const userDisplayName = parsed.data.displayName?.trim() || "";
       const displayName = (
-        parsed.data.displayName?.trim() ||
-        sync?.displayName ||
-        detected?.displayName ||
-        ""
+        userDisplayName && userDisplayName !== detected?.displayName
+          ? userDisplayName
+          : sync?.displayName || userDisplayName || detected?.displayName || ""
       ).trim();
 
       if (!platform) {

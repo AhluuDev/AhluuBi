@@ -53,6 +53,54 @@ const PLATFORM_NAMES: Record<SocialPlatform, string> = {
 
 const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
 
+const PLATFORM_ALLOWED_HOSTS: Record<SocialPlatform, Set<string>> = {
+  GITHUB: new Set(["github.com", "www.github.com", "api.github.com"]),
+  YOUTUBE: YOUTUBE_HOSTS,
+  INSTAGRAM: new Set(["instagram.com", "www.instagram.com", "m.instagram.com"]),
+  TIKTOK: new Set(["tiktok.com", "www.tiktok.com", "m.tiktok.com"]),
+  LINKEDIN: new Set(["linkedin.com", "www.linkedin.com", "m.linkedin.com"]),
+  X_TWITTER: new Set(["x.com", "www.x.com", "twitter.com", "www.twitter.com"]),
+  FACEBOOK: new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "fb.com"]),
+};
+
+const OG_USER_AGENT =
+  "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+function extractMetaContent(html: string, names: string[]): string | null {
+  for (const name of names) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re1 = new RegExp(
+      `<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']*)["']`,
+      "i"
+    );
+    const re2 = new RegExp(
+      `<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${escaped}["']`,
+      "i"
+    );
+    const m = html.match(re1) || html.match(re2);
+    if (m?.[1]) return decodeHtmlEntities(m[1]).trim();
+  }
+  return null;
+}
+
 export function normalizeSocialUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -68,7 +116,7 @@ export function normalizeSocialUrl(raw: string): string | null {
 }
 
 export function isPlatformAutoSyncSupported(platform: string): boolean {
-  return platform === "GITHUB" || platform === "YOUTUBE";
+  return platform !== "X_TWITTER";
 }
 
 export function parseSocialUrl(rawUrl: string): ParsedSocialUrl | null {
@@ -482,6 +530,124 @@ async function fetchYouTubeStats(parsed: ParsedSocialUrl): Promise<SocialSyncRes
   };
 }
 
+async function readHeadHtml(res: Response, maxBytes = 262_144): Promise<string> {
+  if (!res.body) return res.text();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let html = "";
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      html += decoder.decode(value, { stream: true });
+      if (html.includes("</head>")) {
+        break;
+      }
+    }
+    html += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return html;
+}
+
+async function fetchOpenGraphStats(parsed: ParsedSocialUrl): Promise<SocialSyncResult> {
+  const res = await fetch(parsed.url, {
+    headers: {
+      "User-Agent": OG_USER_AGENT,
+      "Accept-Language": "en-US,en;q=0.9,fr;q=0.8",
+      Accept: "text/html,application/xhtml+xml",
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(7000),
+  });
+
+  if (!res.ok) {
+    return {
+      synced: false,
+      platform: parsed.platform,
+      handle: parsed.handle,
+      displayName: parsed.displayName,
+      reason: `${PLATFORM_NAMES[parsed.platform]} a refusé la lecture automatique (HTTP ${res.status}). Saisissez le nombre manuellement.`,
+    };
+  }
+
+  try {
+    const finalHost = new URL(res.url).hostname.toLowerCase();
+    if (!PLATFORM_ALLOWED_HOSTS[parsed.platform].has(finalHost)) {
+      return {
+        synced: false,
+        platform: parsed.platform,
+        handle: parsed.handle,
+        displayName: parsed.displayName,
+        reason: `Redirection inattendue sur ${PLATFORM_NAMES[parsed.platform]}. Saisissez le nombre manuellement.`,
+      };
+    }
+  } catch {
+    return {
+      synced: false,
+      platform: parsed.platform,
+      handle: parsed.handle,
+      displayName: parsed.displayName,
+      reason: `Réponse ${PLATFORM_NAMES[parsed.platform]} invalide.`,
+    };
+  }
+
+  const html = await readHeadHtml(res);
+  const ogTitle = extractMetaContent(html, ["og:title", "twitter:title"]);
+  const ogDesc = extractMetaContent(html, ["og:description", "description", "twitter:description"]);
+
+  let displayName = parsed.displayName;
+  if (ogTitle) {
+    if (parsed.platform === "INSTAGRAM") {
+      const m = ogTitle.match(/^(.+?)\s*\(@/);
+      if (m?.[1]?.trim()) displayName = m[1].trim();
+    } else if (parsed.platform === "TIKTOK") {
+      const cleaned = ogTitle.replace(/\s*\(@[^)]+\).*$/i, "").replace(/\s+on TikTok$/i, "").trim();
+      if (cleaned) displayName = cleaned;
+    } else if (parsed.platform === "LINKEDIN") {
+      const cleaned = ogTitle.replace(/\s*\|\s*LinkedIn.*$/i, "").trim();
+      if (cleaned) displayName = cleaned;
+    } else {
+      displayName = ogTitle.trim() || displayName;
+    }
+  }
+
+  if (ogDesc) {
+    const normalizedDesc = ogDesc.replace(/[\u200e\u200f\u2066-\u2069\u00a0\u202f]/g, " ");
+    const patterns = [
+      /(\d+(?:[.,\s]\d+)*\s*(?:thousand|million|billion|K|M|B|Md)?)\s+followers?\b/i,
+      /(\d+(?:[.,\s]\d+)*\s*(?:thousand|million|billion|K|M|B|Md)?)\s+abonn[eé]s?\b/i,
+    ];
+    for (const re of patterns) {
+      const m = normalizedDesc.match(re);
+      if (m?.[1]) {
+        const count = parseCompactCount(m[1]);
+        if (count !== null) {
+          return {
+            synced: true,
+            platform: parsed.platform,
+            handle: parsed.handle,
+            displayName,
+            followersCount: count,
+            source: `${PLATFORM_NAMES[parsed.platform]}`,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    synced: false,
+    platform: parsed.platform,
+    handle: parsed.handle,
+    displayName,
+    reason: `Compteur non exposé publiquement par ${PLATFORM_NAMES[parsed.platform]} depuis le serveur. Vous pouvez le saisir manuellement.`,
+  };
+}
+
 export async function fetchSocialAccountStats(rawUrl: string): Promise<SocialSyncResult> {
   const parsed = parseSocialUrl(rawUrl);
   if (!parsed) {
@@ -498,6 +664,9 @@ export async function fetchSocialAccountStats(rawUrl: string): Promise<SocialSyn
     if (parsed.platform === "YOUTUBE") {
       return await fetchYouTubeStats(parsed);
     }
+    if (parsed.platform !== "X_TWITTER") {
+      return await fetchOpenGraphStats(parsed);
+    }
   } catch {
     return {
       synced: false,
@@ -513,6 +682,6 @@ export async function fetchSocialAccountStats(rawUrl: string): Promise<SocialSyn
     platform: parsed.platform,
     handle: parsed.handle,
     displayName: parsed.displayName,
-    reason: `${PLATFORM_NAMES[parsed.platform]} bloque la lecture automatique sans API officielle. Compte pré-rempli depuis l'URL : saisissez ou mettez à jour les abonnés manuellement.`,
+    reason: `${PLATFORM_NAMES[parsed.platform]} ne publie pas le nombre d'abonnés sans API officielle. Compte pré-rempli depuis l'URL : saisissez les abonnés manuellement.`,
   };
 }
