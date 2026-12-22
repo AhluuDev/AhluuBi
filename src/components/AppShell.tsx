@@ -22,6 +22,8 @@ import {
   X,
   Search,
   Bell,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { AhluuLogo, Avatar, Modal, PageLoader } from "./Brand";
@@ -39,9 +41,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("ahluu_sidebar_collapsed") === "true") {
+        setCollapsed(true);
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }, []);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("ahluu_sidebar_collapsed", String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     setMobileOpen(false);
@@ -105,15 +130,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string, exact?: boolean) =>
     exact ? pathname === href : pathname?.startsWith(href);
 
-  const sidebarContent = (
+  const renderSidebarContent = (isCompact: boolean) => (
     <div className="flex flex-col h-full">
-      <Link href="/" className="flex items-center gap-2.5 px-2 pt-0.5 pb-5">
-        <AhluuLogo size={38} />
-        <div>
-          <p className="brand text-[19px] font-bold leading-[1.1] tracking-[-0.01em]">Ahluu Bi</p>
-          <p className="text-[13px] text-mute">AhluuDev</p>
-        </div>
-      </Link>
+      <div
+        className={`flex items-center pb-5 pt-0.5 ${
+          isCompact ? "flex-col gap-3 px-0" : "justify-between gap-2 px-1"
+        }`}
+      >
+        <Link
+          href="/"
+          title="Ahluu Bi"
+          className={`flex items-center gap-2.5 min-w-0 ${isCompact ? "justify-center" : "px-1"}`}
+        >
+          <AhluuLogo size={isCompact ? 34 : 38} />
+          {!isCompact && (
+            <div className="min-w-0">
+              <p className="brand text-[19px] font-bold leading-[1.1] tracking-[-0.01em] truncate">
+                Ahluu Bi
+              </p>
+              <p className="text-[13px] text-mute truncate">AhluuDev</p>
+            </div>
+          )}
+        </Link>
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          title={isCompact ? "Déplier la barre latérale" : "Réduire la barre latérale"}
+          aria-label={isCompact ? "Déplier la barre latérale" : "Réduire la barre latérale"}
+          aria-expanded={!isCompact}
+          className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg border-2 border-ink bg-bg hover:bg-tint transition-colors flex-none"
+        >
+          {isCompact ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+        </button>
+      </div>
 
       <nav className="flex flex-col gap-0.5 flex-1 overflow-y-auto pr-0.5">
         {mainNav.map((item) => {
@@ -122,57 +171,87 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={item.href}
               href={item.href}
-              className={`brut-nav ${isActive(item.href, item.exact) ? "brut-nav-on" : ""}`}
+              title={isCompact ? item.label : undefined}
+              aria-label={isCompact ? item.label : undefined}
+              className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
+                isActive(item.href, item.exact) ? "brut-nav-on" : ""
+              }`}
             >
-              <Icon size={18} strokeWidth={1.9} />
-              <span>{item.label}</span>
+              <Icon size={18} strokeWidth={1.9} className="flex-none" />
+              {!isCompact && <span className="truncate">{item.label}</span>}
             </Link>
           );
         })}
 
-        <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">Collectif</p>
+        {isCompact ? (
+          <div className="my-3 mx-2 border-t-2 border-line" />
+        ) : (
+          <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">Collectif</p>
+        )}
         {extraNav.map((item) => {
           const Icon = item.icon;
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`brut-nav ${isActive(item.href) ? "brut-nav-on" : ""}`}
+              title={isCompact ? item.label : undefined}
+              aria-label={isCompact ? item.label : undefined}
+              className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
+                isActive(item.href) ? "brut-nav-on" : ""
+              }`}
             >
-              <Icon size={18} strokeWidth={1.9} />
-              <span>{item.label}</span>
+              <Icon size={18} strokeWidth={1.9} className="flex-none" />
+              {!isCompact && <span className="truncate">{item.label}</span>}
             </Link>
           );
         })}
 
         {(canAccessCommunity || canAccessClients || isAdmin) && (
           <>
-            <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">Espaces réservés</p>
+            {isCompact ? (
+              <div className="my-3 mx-2 border-t-2 border-line" />
+            ) : (
+              <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">
+                Espaces réservés
+              </p>
+            )}
             {canAccessCommunity && (
               <Link
                 href="/community"
-                className={`brut-nav ${isActive("/community") ? "brut-nav-on" : ""}`}
+                title={isCompact ? "Community Management" : undefined}
+                aria-label={isCompact ? "Community Management" : undefined}
+                className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
+                  isActive("/community") ? "brut-nav-on" : ""
+                }`}
               >
-                <Megaphone size={18} strokeWidth={1.9} />
-                <span>Community Management</span>
+                <Megaphone size={18} strokeWidth={1.9} className="flex-none" />
+                {!isCompact && <span className="truncate">Community Management</span>}
               </Link>
             )}
             {canAccessClients && (
               <Link
                 href="/clients"
-                className={`brut-nav ${isActive("/clients") ? "brut-nav-on" : ""}`}
+                title={isCompact ? "Clients" : undefined}
+                aria-label={isCompact ? "Clients" : undefined}
+                className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
+                  isActive("/clients") ? "brut-nav-on" : ""
+                }`}
               >
-                <Briefcase size={18} strokeWidth={1.9} />
-                <span>Clients</span>
+                <Briefcase size={18} strokeWidth={1.9} className="flex-none" />
+                {!isCompact && <span className="truncate">Clients</span>}
               </Link>
             )}
             {isAdmin && (
               <Link
                 href="/admin"
-                className={`brut-nav ${isActive("/admin") ? "brut-nav-on" : ""}`}
+                title={isCompact ? "Administration" : undefined}
+                aria-label={isCompact ? "Administration" : undefined}
+                className={`brut-nav ${isCompact ? "justify-center !px-0" : ""} ${
+                  isActive("/admin") ? "brut-nav-on" : ""
+                }`}
               >
-                <Shield size={18} strokeWidth={1.9} />
-                <span>Administration</span>
+                <Shield size={18} strokeWidth={1.9} className="flex-none" />
+                {!isCompact && <span className="truncate">Administration</span>}
               </Link>
             )}
           </>
@@ -180,13 +259,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </nav>
 
       {/* Bottom user profile strip */}
-      <div className="pt-3 mt-3 border-t-2 border-line flex items-center justify-between gap-2 px-1">
-        <Link href="/profile" className="flex items-center gap-2.5 min-w-0 hover:opacity-80">
+      <div
+        className={`pt-3 mt-3 border-t-2 border-line flex items-center gap-2 ${
+          isCompact ? "flex-col justify-center px-0" : "justify-between px-1"
+        }`}
+      >
+        <Link
+          href="/profile"
+          title={isCompact ? `${user.fullName} (@${user.pseudo})` : undefined}
+          className={`flex items-center gap-2.5 min-w-0 hover:opacity-80 ${
+            isCompact ? "justify-center" : ""
+          }`}
+        >
           <Avatar name={user.fullName} color={user.avatarColor} url={user.avatarUrl} size={32} />
-          <div className="min-w-0">
-            <p className="font-bold text-[13px] truncate">{user.fullName}</p>
-            <p className="text-[12px] text-mute truncate">@{user.pseudo}</p>
-          </div>
+          {!isCompact && (
+            <div className="min-w-0">
+              <p className="font-bold text-[13px] truncate">{user.fullName}</p>
+              <p className="text-[12px] text-mute truncate">@{user.pseudo}</p>
+            </div>
+          )}
         </Link>
         <button
           type="button"
@@ -203,9 +294,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen w-full flex bg-bg">
-      {/* Desktop Sidebar — exact 240px white panel matching Design v2 */}
-      <aside className="hidden lg:flex w-[240px] flex-none bg-side border-r-2 border-ink px-3.5 py-5 flex-col sticky top-0 h-screen">
-        {sidebarContent}
+      {/* Desktop Sidebar — collapsible between 240px and 76px */}
+      <aside
+        className={`hidden lg:flex flex-none bg-side border-r-2 border-ink py-5 flex-col sticky top-0 h-screen transition-[width,padding] duration-200 ease-out ${
+          collapsed ? "w-[76px] px-2" : "w-[240px] px-3.5"
+        }`}
+      >
+        {renderSidebarContent(collapsed)}
       </aside>
 
       {/* Mobile top bar */}
@@ -264,7 +359,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <X size={18} />
             </button>
-            {sidebarContent}
+            {renderSidebarContent(false)}
           </aside>
         </div>
       )}
