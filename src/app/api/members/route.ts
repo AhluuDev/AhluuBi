@@ -4,8 +4,6 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin, requireUser, resolveUserPoles } from "@/lib/auth";
 import { logActivity, safeErrorResponse } from "@/lib/services";
 
-const poleRoleEnum = z.enum(["RESPONSABLE", "COORDINATEUR", "MEMBRE"]);
-
 // GET: list directory members (with search, pole, team, role, transversal filters)
 export async function GET(req: NextRequest) {
   const auth = await requireUser();
@@ -67,8 +65,7 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
       poles: {
-        select: {
-          poleRole: true,
+        include: {
           pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
         },
         orderBy: { joinedAt: "asc" },
@@ -101,11 +98,6 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ members: formatted });
 }
 
-const poleAssignmentSchema = z.object({
-  poleId: z.string().min(1),
-  poleRole: poleRoleEnum.default("MEMBRE"),
-});
-
 const updateMemberSchema = z.object({
   id: z.string().min(1),
   role: z.enum(["ADMIN", "COORDINATEUR", "MEMBRE"]).optional(),
@@ -116,18 +108,13 @@ const updateMemberSchema = z.object({
     .min(1, "Chaque membre doit appartenir à au moins un pôle.")
     .max(2, "Un membre peut appartenir à 2 pôles maximum.")
     .optional(),
-  poleAssignments: z
-    .array(poleAssignmentSchema)
-    .min(1, "Chaque membre doit appartenir à au moins un pôle.")
-    .max(2, "Un membre peut appartenir à 2 pôles maximum.")
-    .optional(),
   teamIds: z.array(z.string()).min(1, "Chaque membre doit appartenir à au moins une équipe.").optional(),
   isCommunityManager: z.boolean().optional(),
   isClientManager: z.boolean().optional(),
   fullName: z.string().min(2).optional(),
 });
 
-// PATCH: Admin updates a member's roles, per-pole assignments (1 or 2 poles with independent roles), permanent teams, transversal flags, or suspends/reactivates
+// PATCH: Admin updates a member's roles, poles (1 or 2), permanent teams, transversal flags, or suspends/reactivates
 export async function PATCH(req: NextRequest) {
   const auth = await requireAdmin();
   if ("error" in auth) return auth.error;
@@ -142,10 +129,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const target = await prisma.user.findUnique({
-      where: { id: parsed.data.id },
-      include: { poles: { select: { poleId: true, poleRole: true } } },
-    });
+    const target = await prisma.user.findUnique({ where: { id: parsed.data.id } });
     if (!target) {
       return NextResponse.json({ error: "Membre introuvable." }, { status: 404 });
     }
@@ -168,51 +152,27 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    // Resolve requested pole assignments (with independent role per pole)
-    let nextAssignments: { poleId: string; poleRole: string }[] | undefined = undefined;
-    const existingRoleByPole = new Map(target.poles.map((p) => [p.poleId, p.poleRole || "MEMBRE"]));
-
-    if (parsed.data.poleAssignments !== undefined) {
-      const seen = new Set<string>();
-      nextAssignments = [];
-      for (const a of parsed.data.poleAssignments) {
-        if (!seen.has(a.poleId)) {
-          seen.add(a.poleId);
-          nextAssignments.push({ poleId: a.poleId, poleRole: a.poleRole });
-        }
-      }
-    } else if (parsed.data.poleIds !== undefined) {
-      const uniqueIds = Array.from(new Set(parsed.data.poleIds));
-      nextAssignments = uniqueIds.map((poleId) => ({
-        poleId,
-        poleRole: existingRoleByPole.get(poleId) || "MEMBRE",
-      }));
-    } else if (parsed.data.poleId !== undefined) {
-      nextAssignments = parsed.data.poleId
-        ? [{ poleId: parsed.data.poleId, poleRole: existingRoleByPole.get(parsed.data.poleId) || "MEMBRE" }]
-        : [];
-    }
-
-    if (nextAssignments !== undefined && nextAssignments.length > 0) {
+    // Resolve requested poles (accepts multi-pole poleIds or legacy single poleId)
+    let nextPoleIds: string[] | undefined = undefined;
+    if (parsed.data.poleIds !== undefined) {
+      nextPoleIds = Array.from(new Set(parsed.data.poleIds));
       const validPoles = await prisma.pole.findMany({
-        where: { id: { in: nextAssignments.map((a) => a.poleId) } },
+        where: { id: { in: nextPoleIds } },
         select: { id: true },
       });
-      if (validPoles.length !== nextAssignments.length) {
+      if (validPoles.length !== nextPoleIds.length) {
         return NextResponse.json({ error: "Un ou plusieurs pôles sont introuvables." }, { status: 400 });
       }
+    } else if (parsed.data.poleId !== undefined) {
+      nextPoleIds = parsed.data.poleId ? [parsed.data.poleId] : [];
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      if (nextAssignments !== undefined) {
+      if (nextPoleIds !== undefined) {
         await tx.userPole.deleteMany({ where: { userId: target.id } });
-        if (nextAssignments.length > 0) {
+        if (nextPoleIds.length > 0) {
           await tx.userPole.createMany({
-            data: nextAssignments.map((a) => ({
-              userId: target.id,
-              poleId: a.poleId,
-              poleRole: a.poleRole,
-            })),
+            data: nextPoleIds.map((poleId) => ({ userId: target.id, poleId })),
           });
         }
       }
@@ -233,7 +193,7 @@ export async function PATCH(req: NextRequest) {
         data: {
           ...(parsed.data.role !== undefined ? { role: parsed.data.role } : {}),
           ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
-          ...(nextAssignments !== undefined ? { poleId: nextAssignments[0]?.poleId ?? null } : {}),
+          ...(nextPoleIds !== undefined ? { poleId: nextPoleIds[0] ?? null } : {}),
           ...(parsed.data.isCommunityManager !== undefined
             ? { isCommunityManager: parsed.data.isCommunityManager }
             : {}),
@@ -254,8 +214,7 @@ export async function PATCH(req: NextRequest) {
           poleId: true,
           pole: { select: { id: true, name: true, slug: true, color: true, softBg: true } },
           poles: {
-            select: {
-              poleRole: true,
+            include: {
               pole: { select: { id: true, name: true, slug: true, color: true, softBg: true } },
             },
             orderBy: { joinedAt: "asc" },

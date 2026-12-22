@@ -87,11 +87,7 @@ async function main() {
         });
         await tx.userPole.deleteMany({ where: { userId: existing.id } });
         await tx.userPole.createMany({
-          data: selectedPoles.map((p) => ({
-            userId: existing.id,
-            poleId: p.id,
-            poleRole: "RESPONSABLE",
-          })),
+          data: selectedPoles.map((p) => ({ userId: existing.id, poleId: p.id })),
         });
       });
       console.log(
@@ -121,10 +117,7 @@ async function main() {
         isClientManager: true,
         poleId: primaryPole.id,
         poles: {
-          create: selectedPoles.map((p) => ({
-            poleId: p.id,
-            poleRole: "RESPONSABLE",
-          })),
+          create: selectedPoles.map((p) => ({ poleId: p.id })),
         },
         teams: defaultTeam ? { create: [{ teamId: defaultTeam.id }] } : undefined,
       },

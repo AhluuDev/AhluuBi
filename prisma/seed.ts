@@ -202,7 +202,7 @@ async function main() {
           isClientManager: true,
           poleId: poleDev.id,
           poles: {
-            create: [{ poleId: poleDev.id, poleRole: "RESPONSABLE" }],
+            create: [{ poleId: poleDev.id }],
           },
           teams: {
             create: [{ teamId: teamsBySlug.backend.id }],

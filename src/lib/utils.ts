@@ -97,12 +97,6 @@ export const ROLE_LABELS: Record<string, string> = {
   MEMBRE: "Membre",
 };
 
-export const POLE_ROLE_LABELS: Record<string, string> = {
-  RESPONSABLE: "Responsable",
-  COORDINATEUR: "Coordinateur",
-  MEMBRE: "Membre",
-};
-
 export const PROJECT_CATEGORY_LABELS: Record<string, string> = {
   DEVELOPPEMENT: "Développement",
   AUDIOVISUEL: "Audiovisuel",
