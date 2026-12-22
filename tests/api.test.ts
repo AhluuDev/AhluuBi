@@ -207,7 +207,22 @@ async function run() {
     await clientMgr.login(clientEmail, testPass);
     assert((await clientMgr.req("/api/clients")).status === 200, "ClientMgr autorisé sur Clients");
     assert((await clientMgr.req("/api/community")).status === 403, "ClientMgr refusé sur CM");
-    console.log("✅ 7. Isolation stricte des espaces réservés (CM / Clients / Admin)");
+
+    // Server-side themed 404 guards on reserved pages
+    const anonAdminPage = await anon.req("/admin");
+    assert(anonAdminPage.status === 404 && anonAdminPage.text.includes("Page introuvable"), "Anonyme sur /admin doit voir la 404");
+    const memAdminPage = await member.req("/admin");
+    assert(memAdminPage.status === 404 && memAdminPage.text.includes("Page introuvable"), "Membre sur /admin doit voir la 404");
+    assert((await member.req("/community")).status === 404, "Membre sur /community doit voir la 404");
+    assert((await member.req("/clients")).status === 404, "Membre sur /clients doit voir la 404");
+    assert((await cm.req("/clients")).status === 404, "CM sur /clients doit voir la 404");
+    assert((await clientMgr.req("/community")).status === 404, "ClientMgr sur /community doit voir la 404");
+    assert((await admin.req("/admin")).status === 200, "Admin sur /admin doit recevoir 200");
+    assert((await cm.req("/community")).status === 200, "CM sur /community doit recevoir 200");
+    assert((await clientMgr.req("/clients")).status === 200, "ClientMgr sur /clients doit recevoir 200");
+    const rUnknown = await anon.req("/route-qui-nexiste-pas");
+    assert(rUnknown.status === 404 && rUnknown.text.includes("Page introuvable"), "Route inconnue doit afficher la 404");
+    console.log("✅ 7. Isolation stricte des espaces réservés (API 403 + pages 404 personnalisée)");
 
     // 8. Private project visibility & SSE private channel guard
     const rProj = await admin.req("/api/projects", {
@@ -224,6 +239,8 @@ async function run() {
     const projectId = (rProj.json.project as { id: string }).id;
     createdProjectIds.push(projectId);
     assert((await member.req(`/api/projects/${projectId}`)).status === 403, "Membre hors projet doit recevoir 403");
+    assert((await member.req(`/projects/${projectId}`)).status === 404, "Membre hors projet doit voir la 404 sur /projects/[id]");
+    assert((await admin.req(`/projects/${projectId}`)).status === 200, "Admin doit accéder à /projects/[id]");
     const projChannel = await prisma.channel.findUnique({ where: { projectId } });
     if (projChannel) {
       assert(
