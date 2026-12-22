@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Send, Paperclip, Reply, Pin, Trash2, Search, X } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { Avatar } from "./Brand";
-import { FilePreviewModal, PreviewFile } from "./FilePreviewModal";
 import { formatChatTime } from "@/lib/utils";
 import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 
@@ -48,7 +47,6 @@ export function ChatPanel({
   const [searchQ, setSearchQ] = useState("");
   const debouncedSearchQ = useDebouncedValue(searchQ, 220);
   const [messages, setMessages] = useState<ChatMessage[]>(() => getCached<ChatMessage[]>(`messages:${channelId}`) || []);
-  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [attachments, setAttachments] = useState<{ name: string; url: string; mimeType?: string; size?: number }[]>([]);
@@ -404,41 +402,29 @@ export function ChatPanel({
                     <div className="mt-2 flex flex-wrap gap-2">
                       {m.attachments.map((att, i) => {
                         const isImg = att.mimeType?.startsWith("image/");
+                        const downloadHref = `${att.url}${att.url.includes("?") ? "&" : "?"}download=1`;
                         return isImg ? (
-                          <button
+                          <a
                             key={i}
-                            type="button"
-                            onClick={() =>
-                              setPreviewFile({
-                                name: att.name,
-                                url: att.url,
-                                mimeType: att.mimeType,
-                                size: att.size,
-                              })
-                            }
+                            href={downloadHref}
+                            download={att.name}
                             className="block border-2 border-ink rounded-xl overflow-hidden max-w-[240px] cursor-pointer hover:shadow-brut-sm transition-shadow"
-                            title={`Aperçu de ${att.name}`}
+                            title={`Télécharger ${att.name}`}
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img src={att.url} alt={att.name} className="max-h-[160px] object-cover" />
-                          </button>
+                          </a>
                         ) : (
-                          <button
+                          <a
                             key={i}
-                            type="button"
-                            onClick={() =>
-                              setPreviewFile({
-                                name: att.name,
-                                url: att.url,
-                                mimeType: att.mimeType,
-                                size: att.size,
-                              })
-                            }
+                            href={downloadHref}
+                            download={att.name}
                             className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border-2 border-ink bg-bg hover:bg-tint transition-colors"
+                            title={`Télécharger ${att.name}`}
                           >
                             <Paperclip size={13} />
                             {att.name}
-                          </button>
+                          </a>
                         );
                       })}
                     </div>
@@ -631,7 +617,6 @@ export function ChatPanel({
           </button>
         </div>
       </form>
-      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 }

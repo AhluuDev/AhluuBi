@@ -26,7 +26,6 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
-import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
 import { getCached, setCached } from "@/lib/clientCache";
 import { TaskModal } from "@/components/TaskModal";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -145,7 +144,6 @@ export function ProjectDetailClient() {
   const [resUrl, setResUrl] = useState("");
   const [resType, setResType] = useState("DRIVE_LINK");
   const [uploadingFile, setUploadingFile] = useState(false);
-  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
 
   // Video review
   const [reviewComment, setReviewComment] = useState("");
@@ -850,20 +848,13 @@ export function ProjectDetailClient() {
                     </p>
                   </div>
                   {r.fileUrl ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPreviewFile({
-                          name: r.fileName || r.title,
-                          url: r.fileUrl!,
-                          mimeType: r.mimeType,
-                          size: r.fileSize,
-                        })
-                      }
+                    <a
+                      href={`${r.fileUrl}${r.fileUrl.includes("?") ? "&" : "?"}download=1`}
+                      download={r.fileName || r.title}
                       className="brut-btn brut-btn-sec brut-btn-sm"
                     >
-                      Aperçu
-                    </button>
+                      Télécharger
+                    </a>
                   ) : r.externalUrl ? (
                     <a
                       href={r.externalUrl}
@@ -999,7 +990,6 @@ export function ProjectDetailClient() {
           </div>
         </form>
       </Modal>
-      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </AppShell>
   );
 }

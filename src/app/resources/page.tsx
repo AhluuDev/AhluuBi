@@ -17,7 +17,6 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CardGridSkeleton, EmptyState, Modal, PageLoader } from "@/components/Brand";
-import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
 import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { formatRelative, getGoogleDriveEmbedUrl } from "@/lib/utils";
 
@@ -65,7 +64,6 @@ function ResourcesContent() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<ResourceItem | null>(null);
-  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const [uploading, setUploading] = useState(false);
   const [form, setForm] = useState({
     title: "",
@@ -367,20 +365,13 @@ function ResourcesContent() {
             <div className="flex items-center justify-between pt-3 border-t border-line gap-2 flex-wrap">
               <div className="flex items-center gap-2">
                 {selected.fileUrl ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPreviewFile({
-                        name: selected.fileName || selected.title,
-                        url: selected.fileUrl!,
-                        mimeType: selected.mimeType,
-                        size: selected.fileSize,
-                      })
-                    }
+                  <a
+                    href={`${selected.fileUrl}${selected.fileUrl.includes("?") ? "&" : "?"}download=1`}
+                    download={selected.fileName || selected.title}
                     className="brut-btn brut-btn-sm"
                   >
-                    Aperçu / Télécharger
-                  </button>
+                    Télécharger {selected.fileName || selected.title}
+                  </a>
                 ) : selected.externalUrl ? (
                   <a
                     href={selected.externalUrl}
@@ -523,7 +514,6 @@ function ResourcesContent() {
           </div>
         </form>
       </Modal>
-      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 }
