@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -35,12 +35,19 @@ interface SearchResults {
   messages: { id: string; content: string; channel: { id: string; name: string }; author: { fullName: string } }[];
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+// Persist collapsed state across AppShell remounts during page navigation (zero flash / replay)
+let cachedSidebarCollapsed: boolean | null = null;
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, unreadNotifications, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => cachedSidebarCollapsed ?? false);
+  const [animateWidth, setAnimateWidth] = useState(false);
   const [hoveredTip, setHoveredTip] = useState<{ label: string; top: number; visible: boolean; animateTop: boolean }>({
     label: "",
     top: 0,
@@ -52,20 +59,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
   const asideRef = React.useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
+    if (cachedSidebarCollapsed !== null) return;
     try {
-      if (window.localStorage.getItem("ahluu_sidebar_collapsed") === "true") {
-        setCollapsed(true);
-      }
+      const saved = window.localStorage.getItem("ahluu_sidebar_collapsed") === "true";
+      cachedSidebarCollapsed = saved;
+      if (saved) setCollapsed(true);
     } catch {
-      // ignore storage restrictions
+      cachedSidebarCollapsed = false;
     }
   }, []);
 
   function toggleCollapsed() {
     hideTip();
+    setAnimateWidth(true);
     setCollapsed((prev) => {
       const next = !prev;
+      cachedSidebarCollapsed = next;
       try {
         window.localStorage.setItem("ahluu_sidebar_collapsed", String(next));
       } catch {
@@ -293,9 +303,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside
         ref={asideRef}
         onMouseLeave={hideTip}
-        className={`hidden lg:flex flex-none bg-side border-r-2 border-ink px-3 py-5 flex-col sticky top-0 h-screen transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          collapsed ? "w-[72px]" : "w-[240px]"
-        }`}
+        className={`hidden lg:flex flex-none bg-side border-r-2 border-ink px-3 py-5 flex-col sticky top-0 h-screen ${
+          animateWidth ? "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]" : ""
+        } ${collapsed ? "w-[72px]" : "w-[240px]"}`}
       >
         <button
           type="button"
@@ -307,9 +317,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <ChevronLeft
             size={14}
             strokeWidth={2.5}
-            className={`transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              collapsed ? "rotate-180" : ""
-            }`}
+            className={`${
+              animateWidth ? "transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]" : ""
+            } ${collapsed ? "rotate-180" : ""}`}
           />
         </button>
         {renderSidebarContent(collapsed)}
