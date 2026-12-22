@@ -36,7 +36,7 @@ const COLUMNS = [
 ];
 
 export default function TasksPage() {
-  const { toast } = useAuth();
+  const { user, toast } = useAuth();
   const initialCache = getCached<TaskItem[]>("tasks:");
   const [tasks, setTasks] = useState<TaskItem[]>(initialCache || []);
   const [loading, setLoading] = useState(!initialCache);
@@ -54,6 +54,7 @@ export default function TasksPage() {
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [newComment, setNewComment] = useState("");
   const [assigneeOptions, setAssigneeOptions] = useState<{ id: string; fullName: string }[]>([]);
+  const [canAssignSelected, setCanAssignSelected] = useState(false);
 
   const reqSeqRef = useRef(0);
 
@@ -89,19 +90,21 @@ export default function TasksPage() {
   async function openTaskDetail(task: TaskItem) {
     setSelectedTask(task);
     setAssigneeOptions([]);
-    const [taskRes, optRes] = await Promise.all([
+    setCanAssignSelected(false);
+    const [taskRes, projRes] = await Promise.all([
       fetch(`/api/tasks/${task.id}`),
-      task.project?.id
-        ? fetch(`/api/projects/${task.project.id}`)
-        : fetch("/api/members"),
+      task.project?.id ? fetch(`/api/projects/${task.project.id}`) : Promise.resolve(null),
     ]);
+    let canAssign = false;
     if (taskRes.ok) {
       const data = await taskRes.json();
       setComments(data.comments || []);
+      canAssign = Boolean(data.canAssign);
+      setCanAssignSelected(canAssign);
     }
-    if (optRes.ok) {
-      const d = await optRes.json();
-      if (task.project?.id && d.project) {
+    if (projRes && projRes.ok) {
+      const d = await projRes.json();
+      if (d.project) {
         const seen = new Set<string>();
         const opts: { id: string; fullName: string }[] = [];
         if (d.project.lead && !seen.has(d.project.lead.id)) {
@@ -115,14 +118,9 @@ export default function TasksPage() {
           }
         }
         setAssigneeOptions(opts);
-      } else {
-        setAssigneeOptions(
-          (d.members || []).map((m: { id: string; fullName: string }) => ({
-            id: m.id,
-            fullName: m.fullName,
-          }))
-        );
       }
+    } else if (user) {
+      setAssigneeOptions([{ id: user.id, fullName: user.fullName }]);
     }
   }
 
@@ -497,31 +495,63 @@ export default function TasksPage() {
                 <label htmlFor="task-detail-assignee" className="block text-mute font-semibold mb-1">
                   Responsable
                 </label>
-                <select
-                  id="task-detail-assignee"
-                  value={selectedTask.assignee?.id || ""}
-                  onChange={(e) =>
-                    updateTaskFields(
-                      selectedTask.id,
-                      { assigneeId: e.target.value || null },
-                      "Responsable mis à jour !"
-                    )
-                  }
-                  className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
-                >
-                  <option value="">Non assignée</option>
-                  {selectedTask.assignee &&
-                    !assigneeOptions.some((m) => m.id === selectedTask.assignee!.id) && (
-                      <option value={selectedTask.assignee.id}>
-                        {selectedTask.assignee.fullName}
+                {canAssignSelected ? (
+                  <select
+                    id="task-detail-assignee"
+                    value={selectedTask.assignee?.id || ""}
+                    onChange={(e) =>
+                      updateTaskFields(
+                        selectedTask.id,
+                        { assigneeId: e.target.value || null },
+                        "Responsable mis à jour !"
+                      )
+                    }
+                    className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
+                  >
+                    <option value="">Non assignée</option>
+                    {selectedTask.assignee &&
+                      !assigneeOptions.some((m) => m.id === selectedTask.assignee!.id) && (
+                        <option value={selectedTask.assignee.id}>
+                          {selectedTask.assignee.fullName}
+                        </option>
+                      )}
+                    {assigneeOptions.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.fullName}
                       </option>
-                    )}
-                  {assigneeOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName}
-                    </option>
-                  ))}
-                </select>
+                    ))}
+                  </select>
+                ) : selectedTask.assignee && selectedTask.assignee.id !== user?.id ? (
+                  <div>
+                    <p className="font-bold py-1">{selectedTask.assignee.fullName}</p>
+                    <p className="text-[10px] text-mute leading-snug">
+                      Seul le Scrum Master du projet peut réassigner.
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <select
+                      id="task-detail-assignee"
+                      value={selectedTask.assignee?.id || ""}
+                      onChange={(e) =>
+                        updateTaskFields(
+                          selectedTask.id,
+                          { assigneeId: e.target.value || null },
+                          "Responsable mis à jour !"
+                        )
+                      }
+                      className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
+                    >
+                      <option value="">Non assignée</option>
+                      {user && (
+                        <option value={user.id}>{user.fullName} (moi)</option>
+                      )}
+                    </select>
+                    <p className="text-[10px] text-mute mt-1 leading-snug">
+                      Seul le Scrum Master peut assigner à un autre membre.
+                    </p>
+                  </div>
+                )}
               </div>
               <div className="bg-white border border-line rounded-xl p-2.5">
                 <label htmlFor="task-detail-priority" className="block text-mute font-semibold mb-1">

@@ -283,6 +283,7 @@ export function computeProjectAccess<
       canView: false,
       canEdit: false,
       canManage: false,
+      canAssign: false,
       canDelete: false,
       memberRole: null,
       isClosed: false,
@@ -302,12 +303,13 @@ export function computeProjectAccess<
   const canView = isAdmin || !!membership || project.leadId === user.id;
   const isClosed = project.status === "CLOTURE";
   const canManage = (isAdmin || isLead) && (!isClosed || isAdmin);
+  const canAssign = isScrumMaster && !isClosed;
   const canDelete = isAdmin || isScrumMaster;
   const canEdit =
     !isClosed &&
     (isAdmin || isLead || memberRole === "COLLABORATEUR");
 
-  return { project, canView, canEdit, canManage, canDelete, memberRole, isClosed };
+  return { project, canView, canEdit, canManage, canAssign, canDelete, memberRole, isClosed };
 }
 
 export async function getProjectAccess(user: SafeUser, projectId: string) {

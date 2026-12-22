@@ -12,8 +12,9 @@ interface MemberOption {
 interface ProjectOption {
   id: string;
   name: string;
+  status?: string;
   lead?: MemberOption | null;
-  members?: { user: MemberOption }[];
+  members?: { userId?: string; projectRole?: string; user: MemberOption }[];
 }
 
 function extractProjectMembers(project?: ProjectOption | null): MemberOption[] {
@@ -31,6 +32,13 @@ function extractProjectMembers(project?: ProjectOption | null): MemberOption[] {
     }
   }
   return list;
+}
+
+function isUserScrumMaster(project: ProjectOption | null, userId?: string): boolean {
+  if (!project || !userId || project.status === "CLOTURE") return false;
+  return (project.members || []).some(
+    (m) => (m.user?.id === userId || m.userId === userId) && m.projectRole === "SCRUM_MASTER"
+  );
 }
 
 export function TaskModal({
@@ -55,7 +63,6 @@ export function TaskModal({
   const [status, setStatus] = useState(defaultStatus);
   const [dueDate, setDueDate] = useState("");
   const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [allMembers, setAllMembers] = useState<MemberOption[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -63,26 +70,25 @@ export function TaskModal({
     setProjectId(defaultProjectId || "");
     setStatus(defaultStatus);
     setAssigneeId(user?.id || "");
-    Promise.all([
-      fetch("/api/projects").then((r) => (r.ok ? r.json() : { projects: [] })),
-      fetch("/api/members").then((r) => (r.ok ? r.json() : { members: [] })),
-    ]).then(([pData, mData]) => {
-      const loadedProjects: ProjectOption[] = pData.projects || [];
-      const loadedMembers: MemberOption[] = mData.members || [];
-      setProjects(loadedProjects);
-      setAllMembers(loadedMembers);
-      const nextProjId = defaultProjectId || loadedProjects[0]?.id || "";
-      setProjectId(nextProjId);
-      if (nextProjId) {
-        const proj = loadedProjects.find((p) => p.id === nextProjId);
-        const allowed = extractProjectMembers(proj);
-        if (user?.id && allowed.some((m) => m.id === user.id)) {
-          setAssigneeId(user.id);
+    fetch("/api/projects")
+      .then((r) => (r.ok ? r.json() : { projects: [] }))
+      .then((pData) => {
+        const loadedProjects: ProjectOption[] = pData.projects || [];
+        setProjects(loadedProjects);
+        const nextProjId = defaultProjectId || loadedProjects[0]?.id || "";
+        setProjectId(nextProjId);
+        if (nextProjId) {
+          const proj = loadedProjects.find((p) => p.id === nextProjId) || null;
+          const allowed = extractProjectMembers(proj);
+          if (user?.id && allowed.some((m) => m.id === user.id)) {
+            setAssigneeId(user.id);
+          } else {
+            setAssigneeId("");
+          }
         } else {
-          setAssigneeId(allowed[0]?.id || "");
+          setAssigneeId(user?.id || "");
         }
-      }
-    });
+      });
   }, [open, defaultProjectId, defaultStatus, user?.id]);
 
   const selectedProject = useMemo(
@@ -90,21 +96,38 @@ export function TaskModal({
     [projects, projectId]
   );
 
+  const canAssignOthers = useMemo(
+    () => isUserScrumMaster(selectedProject, user?.id),
+    [selectedProject, user?.id]
+  );
+
   const availableMembers = useMemo(() => {
-    if (!projectId) return allMembers;
-    const projMembers = extractProjectMembers(selectedProject);
-    return projMembers.length > 0 ? projMembers : allMembers;
-  }, [projectId, selectedProject, allMembers]);
+    if (canAssignOthers) {
+      return extractProjectMembers(selectedProject);
+    }
+    if (!user) return [];
+    if (selectedProject) {
+      const projMembers = extractProjectMembers(selectedProject);
+      if (!projMembers.some((m) => m.id === user.id)) return [];
+    }
+    return [{ id: user.id, fullName: user.fullName }];
+  }, [canAssignOthers, selectedProject, user]);
 
   function handleProjectChange(nextProjectId: string) {
     setProjectId(nextProjectId);
-    if (!nextProjectId) return;
-    const nextProj = projects.find((p) => p.id === nextProjectId);
+    if (!nextProjectId) {
+      setAssigneeId(user?.id || "");
+      return;
+    }
+    const nextProj = projects.find((p) => p.id === nextProjectId) || null;
     const allowed = extractProjectMembers(nextProj);
-    if (allowed.length > 0 && assigneeId && !allowed.some((m) => m.id === assigneeId)) {
-      setAssigneeId(
-        user?.id && allowed.some((m) => m.id === user.id) ? user.id : ""
-      );
+    const sm = isUserScrumMaster(nextProj, user?.id);
+    if (sm) {
+      if (assigneeId && !allowed.some((m) => m.id === assigneeId)) {
+        setAssigneeId(user?.id && allowed.some((m) => m.id === user.id) ? user.id : "");
+      }
+    } else {
+      setAssigneeId(user?.id && allowed.some((m) => m.id === user.id) ? user.id : "");
     }
   }
 
@@ -143,7 +166,7 @@ export function TaskModal({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Nouvelle tâche" subtitle="Ajoutez une action concrète et assignez-la.">
+    <Modal open={open} onClose={onClose} title="Nouvelle tâche" subtitle="Ajoutez une action concrète.">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="block text-sm font-bold mb-1">Titre *</label>
@@ -193,15 +216,15 @@ export function TaskModal({
               <option value="">Non assignée</option>
               {availableMembers.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.fullName}
+                  {m.id === user?.id ? `${m.fullName} (moi)` : m.fullName}
                 </option>
               ))}
             </select>
-            {projectId && (
-              <p className="text-[11px] text-mute mt-1">
-                Seuls les participants du projet apparaissent ici.
-              </p>
-            )}
+            <p className="text-[11px] text-mute mt-1">
+              {canAssignOthers
+                ? "Seuls les intervenants de ce projet peuvent être assignés."
+                : "Seul le Scrum Master du projet peut assigner une tâche à un autre intervenant."}
+            </p>
           </div>
         </div>
 

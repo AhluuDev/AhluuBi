@@ -94,23 +94,39 @@ export async function POST(req: NextRequest) {
     }
 
     const assigneeId = parsed.data.assigneeId?.trim() || null;
-    if (assigneeId && projectAccess?.project) {
-      const targetUser = await prisma.user.findUnique({
-        where: { id: assigneeId },
-        select: { id: true, role: true, status: true },
-      });
-      if (!targetUser || targetUser.status !== "ACTIF") {
-        return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
+    if (assigneeId) {
+      if (assigneeId !== auth.user.id) {
+        if (!projectAccess?.project) {
+          return NextResponse.json(
+            { error: "Vous ne pouvez pas assigner une tâche à un autre membre." },
+            { status: 403 }
+          );
+        }
+        if (!projectAccess.canAssign) {
+          return NextResponse.json(
+            { error: "Seul le Scrum Master de ce projet peut assigner une tâche à un autre membre." },
+            { status: 403 }
+          );
+        }
       }
-      const isProjectMember =
-        targetUser.role === "ADMIN" ||
-        projectAccess.project.leadId === assigneeId ||
-        projectAccess.project.members.some((m) => m.userId === assigneeId);
-      if (!isProjectMember) {
-        return NextResponse.json(
-          { error: "Ce membre ne fait pas partie du projet. Ajoutez-le d'abord aux participants du projet." },
-          { status: 400 }
-        );
+
+      if (projectAccess?.project) {
+        const targetUser = await prisma.user.findUnique({
+          where: { id: assigneeId },
+          select: { id: true, status: true },
+        });
+        if (!targetUser || targetUser.status !== "ACTIF") {
+          return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
+        }
+        const isProjectParticipant =
+          projectAccess.project.leadId === assigneeId ||
+          projectAccess.project.members.some((m) => m.userId === assigneeId);
+        if (!isProjectParticipant) {
+          return NextResponse.json(
+            { error: "Ce membre n'est pas intervenant dans ce projet." },
+            { status: 400 }
+          );
+        }
       }
     }
 

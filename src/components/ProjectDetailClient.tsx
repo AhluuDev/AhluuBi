@@ -124,12 +124,12 @@ export function ProjectDetailClient() {
   const cachedProj = id
     ? getCached<{
         project: ProjectDetail;
-        permissions: { canEdit: boolean; canManage: boolean; canDelete?: boolean; isClosed: boolean };
+        permissions: { canEdit: boolean; canManage: boolean; canAssign?: boolean; canDelete?: boolean; isClosed: boolean };
       }>(`project:${id}`)
     : null;
   const [project, setProject] = useState<ProjectDetail | null>(cachedProj?.project || null);
-  const [perms, setPerms] = useState<{ canEdit: boolean; canManage: boolean; canDelete?: boolean; isClosed: boolean }>(
-    cachedProj?.permissions || { canEdit: false, canManage: false, canDelete: false, isClosed: false }
+  const [perms, setPerms] = useState<{ canEdit: boolean; canManage: boolean; canAssign?: boolean; canDelete?: boolean; isClosed: boolean }>(
+    cachedProj?.permissions || { canEdit: false, canManage: false, canAssign: false, canDelete: false, isClosed: false }
   );
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -236,8 +236,8 @@ export function ProjectDetailClient() {
   }
 
   async function assignTask(taskId: string, assigneeId: string) {
-    if (!perms.canEdit) {
-      toast("Projet en lecture seule ou permission insuffisante.", "error");
+    if (!perms.canAssign) {
+      toast("Seul le Scrum Master de ce projet peut assigner une tâche à un autre membre.", "error");
       return;
     }
     const res = await fetch(`/api/tasks/${taskId}`, {
@@ -688,33 +688,41 @@ export function ProjectDetailClient() {
                           </div>
                           <span className="text-mute">{formatShortDate(task.dueDate)}</span>
                         </div>
-                        {perms.canEdit && (
+                        {(perms.canAssign || perms.canEdit) && (
                           <div className="space-y-1.5">
-                            <select
-                              aria-label={`Responsable de ${task.title}`}
-                              value={task.assignee?.id || ""}
-                              onChange={(e) => assignTask(task.id, e.target.value)}
-                              className="w-full text-[11px] font-semibold border border-line rounded-lg px-2 py-1 bg-white"
-                            >
-                              <option value="">Non assignée</option>
-                              {project.members.map((m) => (
-                                <option key={m.userId} value={m.userId}>
-                                  {m.user.fullName}
-                                </option>
-                              ))}
-                            </select>
-                            <select
-                              aria-label={`Statut de ${task.title}`}
-                              value={task.status}
-                              onChange={(e) => moveTask(task.id, e.target.value)}
-                              className="w-full text-[11px] font-bold border border-ink rounded-lg px-2 py-1 bg-white"
-                            >
-                              {KANBAN_COLS.map((c) => (
-                                <option key={c.key} value={c.key}>
-                                  {c.label}
-                                </option>
-                              ))}
-                            </select>
+                            {perms.canAssign ? (
+                              <select
+                                aria-label={`Responsable de ${task.title}`}
+                                value={task.assignee?.id || ""}
+                                onChange={(e) => assignTask(task.id, e.target.value)}
+                                className="w-full text-[11px] font-semibold border border-line rounded-lg px-2 py-1 bg-white"
+                              >
+                                <option value="">Non assignée</option>
+                                {project.members.map((m) => (
+                                  <option key={m.userId} value={m.userId}>
+                                    {m.user.fullName}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <p className="text-[11px] text-mute truncate">
+                                {task.assignee ? task.assignee.fullName : "Non assignée"}
+                              </p>
+                            )}
+                            {perms.canEdit && (
+                              <select
+                                aria-label={`Statut de ${task.title}`}
+                                value={task.status}
+                                onChange={(e) => moveTask(task.id, e.target.value)}
+                                className="w-full text-[11px] font-bold border border-ink rounded-lg px-2 py-1 bg-white"
+                              >
+                                {KANBAN_COLS.map((c) => (
+                                  <option key={c.key} value={c.key}>
+                                    {c.label}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                         )}
                       </div>

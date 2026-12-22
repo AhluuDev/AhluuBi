@@ -157,6 +157,7 @@ export async function GET(
       canView: access.canView,
       canEdit: access.canEdit,
       canManage: access.canManage,
+      canAssign: access.canAssign,
       canDelete: access.canDelete,
       memberRole: access.memberRole,
       isClosed: access.isClosed,

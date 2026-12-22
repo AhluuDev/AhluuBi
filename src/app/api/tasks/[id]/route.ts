@@ -33,9 +33,11 @@ export async function GET(
   });
   if (!task) return NextResponse.json({ error: "Tâche introuvable." }, { status: 404 });
 
+  let canAssign = false;
   if (task.projectId) {
     const access = await getProjectAccess(auth.user, task.projectId);
     if (!access.canView) return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+    canAssign = access.canAssign;
   }
 
   const comments = await prisma.comment.findMany({
@@ -44,7 +46,7 @@ export async function GET(
     orderBy: { createdAt: "asc" },
   });
 
-  return NextResponse.json({ task, comments });
+  return NextResponse.json({ task, comments, canAssign });
 }
 
 export async function PATCH(
@@ -81,23 +83,46 @@ export async function PATCH(
         ? undefined
         : parsed.data.assigneeId?.trim() || null;
 
-    if (nextAssigneeId && projectAccess?.project) {
-      const targetUser = await prisma.user.findUnique({
-        where: { id: nextAssigneeId },
-        select: { id: true, role: true, status: true },
-      });
-      if (!targetUser || targetUser.status !== "ACTIF") {
-        return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
+    const isChangingAssignee =
+      nextAssigneeId !== undefined && nextAssigneeId !== existing.assigneeId;
+
+    if (isChangingAssignee) {
+      const involvesOtherUser =
+        (nextAssigneeId !== null && nextAssigneeId !== auth.user.id) ||
+        (existing.assigneeId !== null && existing.assigneeId !== auth.user.id);
+
+      if (involvesOtherUser) {
+        if (!projectAccess?.project) {
+          return NextResponse.json(
+            { error: "Vous ne pouvez pas assigner ou modifier le responsable d'une tâche pour un autre membre." },
+            { status: 403 }
+          );
+        }
+        if (!projectAccess.canAssign) {
+          return NextResponse.json(
+            { error: "Seul le Scrum Master de ce projet peut assigner une tâche à un autre membre." },
+            { status: 403 }
+          );
+        }
       }
-      const isProjectMember =
-        targetUser.role === "ADMIN" ||
-        projectAccess.project.leadId === nextAssigneeId ||
-        projectAccess.project.members.some((m) => m.userId === nextAssigneeId);
-      if (!isProjectMember) {
-        return NextResponse.json(
-          { error: "Ce membre ne fait pas partie du projet. Ajoutez-le d'abord aux participants du projet." },
-          { status: 400 }
-        );
+
+      if (nextAssigneeId && projectAccess?.project) {
+        const targetUser = await prisma.user.findUnique({
+          where: { id: nextAssigneeId },
+          select: { id: true, status: true },
+        });
+        if (!targetUser || targetUser.status !== "ACTIF") {
+          return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
+        }
+        const isProjectParticipant =
+          projectAccess.project.leadId === nextAssigneeId ||
+          projectAccess.project.members.some((m) => m.userId === nextAssigneeId);
+        if (!isProjectParticipant) {
+          return NextResponse.json(
+            { error: "Ce membre n'est pas intervenant dans ce projet." },
+            { status: 400 }
+          );
+        }
       }
     }
 
