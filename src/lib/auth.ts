@@ -283,6 +283,7 @@ export function computeProjectAccess<
       canView: false,
       canEdit: false,
       canManage: false,
+      canDelete: false,
       memberRole: null,
       isClosed: false,
     };
@@ -291,20 +292,22 @@ export function computeProjectAccess<
   const membership = project.members.find((m) => m.userId === user.id);
   const memberRole = membership?.projectRole ?? null;
   const isAdmin = user.role === "ADMIN";
+  const isScrumMaster = memberRole === "SCRUM_MASTER";
   const isLead =
     project.leadId === user.id ||
-    memberRole === "SCRUM_MASTER" ||
+    isScrumMaster ||
     memberRole === "CHEF_VIDEO" ||
     memberRole === "RESPONSABLE";
 
   const canView = isAdmin || !!membership || project.leadId === user.id;
   const isClosed = project.status === "CLOTURE";
   const canManage = (isAdmin || isLead) && (!isClosed || isAdmin);
+  const canDelete = isAdmin || isScrumMaster;
   const canEdit =
     !isClosed &&
     (isAdmin || isLead || memberRole === "COLLABORATEUR");
 
-  return { project, canView, canEdit, canManage, memberRole, isClosed };
+  return { project, canView, canEdit, canManage, canDelete, memberRole, isClosed };
 }
 
 export async function getProjectAccess(user: SafeUser, projectId: string) {

@@ -157,6 +157,7 @@ export async function GET(
       canView: access.canView,
       canEdit: access.canEdit,
       canManage: access.canManage,
+      canDelete: access.canDelete,
       memberRole: access.memberRole,
       isClosed: access.isClosed,
     },
@@ -419,10 +420,17 @@ export async function DELETE(
 ) {
   const auth = await requireUser();
   if ("error" in auth) return auth.error;
-  if (auth.user.role !== "ADMIN") {
-    return NextResponse.json({ error: "Seul l'administrateur peut supprimer un projet." }, { status: 403 });
-  }
   const { id } = await context.params;
+  const access = await getProjectAccess(auth.user, id);
+  if (!access.project) {
+    return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
+  }
+  if (!access.canDelete) {
+    return NextResponse.json(
+      { error: "Seul l'administrateur ou le Scrum Master peut supprimer ce projet." },
+      { status: 403 }
+    );
+  }
   try {
     await prisma.project.delete({ where: { id } });
     return NextResponse.json({ ok: true });

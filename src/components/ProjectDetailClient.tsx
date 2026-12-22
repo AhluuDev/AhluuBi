@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -27,7 +27,7 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
 import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
-import { getCached, setCached } from "@/lib/clientCache";
+import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { TaskModal } from "@/components/TaskModal";
 import { ChatPanel } from "@/components/ChatPanel";
 import {
@@ -119,10 +119,20 @@ const KANBAN_COLS = [
 
 export function ProjectDetailClient() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const { user, toast } = useAuth();
-  const cachedProj = id ? getCached<{ project: ProjectDetail; permissions: { canEdit: boolean; canManage: boolean; isClosed: boolean } }>(`project:${id}`) : null;
+  const cachedProj = id
+    ? getCached<{
+        project: ProjectDetail;
+        permissions: { canEdit: boolean; canManage: boolean; canDelete?: boolean; isClosed: boolean };
+      }>(`project:${id}`)
+    : null;
   const [project, setProject] = useState<ProjectDetail | null>(cachedProj?.project || null);
-  const [perms, setPerms] = useState(cachedProj?.permissions || { canEdit: false, canManage: false, isClosed: false });
+  const [perms, setPerms] = useState<{ canEdit: boolean; canManage: boolean; canDelete?: boolean; isClosed: boolean }>(
+    cachedProj?.permissions || { canEdit: false, canManage: false, canDelete: false, isClosed: false }
+  );
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!cachedProj);
   const [tab, setTab] = useState<"overview" | "kanban" | "video" | "files" | "chat" | "history">("overview");
@@ -171,6 +181,27 @@ export function ProjectDetailClient() {
   useEffect(() => {
     loadProject();
   }, [loadProject]);
+
+  async function deleteProject() {
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Suppression impossible.", "error");
+        return;
+      }
+      invalidateCached("projects:");
+      invalidateCached("dashboard");
+      invalidateCached("tasks:");
+      invalidateCached(`project:${id}`);
+      toast("Projet supprimé définitivement.");
+      setDeleteModalOpen(false);
+      router.replace("/projects");
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function patchProject(payload: Record<string, unknown>, successMsg?: string) {
     const res = await fetch(`/api/projects/${id}`, {
@@ -361,6 +392,16 @@ export function ProjectDetailClient() {
                 >
                   {perms.isClosed ? <Unlock size={15} /> : <Lock size={15} />}
                   {perms.isClosed ? "Réouvrir" : "Clôturer"}
+                </button>
+              )}
+              {perms.canDelete && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(true)}
+                  className="brut-btn brut-btn-danger brut-btn-sm"
+                >
+                  <Trash2 size={15} />
+                  Supprimer
                 </button>
               )}
             </div>
@@ -998,6 +1039,32 @@ export function ProjectDetailClient() {
             <button type="submit" className="brut-btn">Ajouter</button>
           </div>
         </form>
+      </Modal>
+      <Modal
+        open={deleteModalOpen}
+        onClose={() => !deleting && setDeleteModalOpen(false)}
+        title="Supprimer ce projet ?"
+        subtitle={`Action irréversible : « ${project.name} » sera supprimé avec ses tâches, phases, ressources et canal privé.`}
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setDeleteModalOpen(false)}
+            className="brut-btn brut-btn-sec"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={deleteProject}
+            className="brut-btn brut-btn-danger"
+          >
+            <Trash2 size={15} />
+            {deleting ? "Suppression..." : "Supprimer définitivement"}
+          </button>
+        </div>
       </Modal>
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </AppShell>
