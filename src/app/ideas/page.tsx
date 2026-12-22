@@ -2,11 +2,11 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, ArrowBigUp, CheckCircle2, Rocket, XCircle } from "lucide-react";
+import { Plus, ArrowBigUp, CheckCircle2, Rocket, XCircle, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
-import { getCached, setCached } from "@/lib/clientCache";
+import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { formatRelative, IDEA_STATUS_LABELS } from "@/lib/utils";
 
 interface IdeaItem {
@@ -34,6 +34,8 @@ export default function IdeasPage() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [poleId, setPoleId] = useState("");
+  const [ideaToDelete, setIdeaToDelete] = useState<IdeaItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadIdeas = useCallback(async () => {
     const cacheKey = `ideas:${sort}`;
@@ -126,6 +128,27 @@ export default function IdeasPage() {
       setTitle("");
       setDescription("");
       loadIdeas();
+    }
+  }
+
+  async function handleDeleteIdea() {
+    if (!ideaToDelete) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/ideas?id=${encodeURIComponent(ideaToDelete.id)}`, {
+        method: "DELETE",
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || "Suppression impossible.", "error");
+        return;
+      }
+      setIdeas((prev) => prev.filter((i) => i.id !== ideaToDelete.id));
+      invalidateCached("ideas:");
+      toast("Idée supprimée.");
+      setIdeaToDelete(null);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -263,6 +286,17 @@ export default function IdeasPage() {
                           )}
                         </>
                       )}
+                      {(idea.author.id === user?.id || user?.role === "ADMIN") && (
+                        <button
+                          type="button"
+                          onClick={() => setIdeaToDelete(idea)}
+                          aria-label="Supprimer l'idée"
+                          title="Supprimer l'idée"
+                          className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi transition-colors"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -315,6 +349,37 @@ export default function IdeasPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={!!ideaToDelete}
+        onClose={() => !deleting && setIdeaToDelete(null)}
+        title="Supprimer cette idée ?"
+        subtitle={
+          ideaToDelete
+            ? `« ${ideaToDelete.title} » sera retirée définitivement de la boîte à idées.`
+            : undefined
+        }
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setIdeaToDelete(null)}
+            className="brut-btn brut-btn-sec"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleDeleteIdea}
+            className="brut-btn brut-btn-danger"
+          >
+            <Trash2 size={15} />
+            {deleting ? "Suppression..." : "Supprimer"}
+          </button>
+        </div>
       </Modal>
     </AppShell>
   );

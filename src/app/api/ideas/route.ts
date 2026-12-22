@@ -213,3 +213,30 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: e.error }, { status: e.status });
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+
+  const id = req.nextUrl.searchParams.get("id");
+  if (!id) return NextResponse.json({ error: "id requis." }, { status: 400 });
+
+  try {
+    const idea = await prisma.idea.findUnique({ where: { id } });
+    if (!idea) {
+      return NextResponse.json({ error: "Idée introuvable." }, { status: 404 });
+    }
+    if (idea.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Seul l'auteur de cette idée ou l'administrateur peut la supprimer." },
+        { status: 403 }
+      );
+    }
+
+    await prisma.idea.delete({ where: { id } });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
