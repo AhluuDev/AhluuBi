@@ -5,7 +5,7 @@ import { Upload, Save } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag } from "@/components/Brand";
-import { AVATAR_COLORS, ROLE_LABELS } from "@/lib/utils";
+import { AVATAR_COLORS, POLE_ROLE_LABELS, ROLE_LABELS } from "@/lib/utils";
 
 export default function ProfilePage() {
   const { user, refreshUser, toast } = useAuth();
@@ -109,9 +109,16 @@ export default function ProfilePage() {
                   : user?.pole
                   ? [user.pole]
                   : []
-                ).map((p) => (
-                  <CategoryTag key={p.id} category={p.slug} />
-                ))}
+                ).map((p) => {
+                  const roleKey = "poleRole" in p && typeof p.poleRole === "string" ? p.poleRole : null;
+                  const pr = roleKey && roleKey !== "MEMBRE" ? POLE_ROLE_LABELS[roleKey] || roleKey : null;
+                  return (
+                    <span key={p.id} className="inline-flex items-center gap-1">
+                      <CategoryTag category={p.slug} />
+                      {pr && <span className="text-xs font-bold text-mute">{pr}</span>}
+                    </span>
+                  );
+                })}
                 <span className="brut-tag bg-bg">{ROLE_LABELS[user?.role || "MEMBRE"]}</span>
                 {user?.teams.map((t) => (
                   <span key={t.id} className="brut-tag bg-tint">{t.name}</span>

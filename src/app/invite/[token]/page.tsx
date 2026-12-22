@@ -4,14 +4,14 @@ import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { AhluuLogo, PageLoader } from "@/components/Brand";
 import { useAuth } from "@/components/AuthContext";
-import { ROLE_LABELS } from "@/lib/utils";
+import { POLE_ROLE_LABELS, ROLE_LABELS } from "@/lib/utils";
 
 interface InviteInfo {
   email: string;
   fullName: string;
   role: string;
   pole?: { name: string; color: string; softBg: string } | null;
-  poles?: { id: string; name: string; color: string; softBg: string }[];
+  poles?: { id: string; name: string; color: string; softBg: string; poleRole?: string }[];
   teams: { id: string; name: string }[];
   isCommunityManager: boolean;
   isClientManager: boolean;
@@ -109,7 +109,13 @@ export default function AcceptInvitePage() {
                 Pôle(s) :{" "}
                 <b>
                   {invite.poles && invite.poles.length > 0
-                    ? invite.poles.map((p) => p.name).join(" & ")
+                    ? invite.poles
+                        .map((p) =>
+                          p.poleRole
+                            ? `${p.name} (${POLE_ROLE_LABELS[p.poleRole] || p.poleRole})`
+                            : p.name
+                        )
+                        .join(" & ")
                     : invite.pole?.name || "—"}
                 </b>{" "}
                 · Équipe(s) :{" "}

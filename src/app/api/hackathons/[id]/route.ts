@@ -66,7 +66,8 @@ export async function GET(
       skills: true,
       pole: { select: { id: true, name: true, slug: true } },
       poles: {
-        include: {
+        select: {
+          poleRole: true,
           pole: { select: { id: true, name: true, slug: true } },
         },
         orderBy: { joinedAt: "asc" },

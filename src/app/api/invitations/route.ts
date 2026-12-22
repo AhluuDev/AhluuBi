@@ -12,10 +12,16 @@ import {
 } from "@/lib/auth";
 import { isSmtpConfigured, sendInvitationEmail } from "@/lib/mailer";
 import { logActivity, safeErrorResponse } from "@/lib/services";
-import { AVATAR_COLORS, ROLE_LABELS, safeJsonParse, slugify } from "@/lib/utils";
+import { AVATAR_COLORS, POLE_ROLE_LABELS, ROLE_LABELS, safeJsonParse, slugify } from "@/lib/utils";
 import { gmailSchema } from "@/lib/validation";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const poleRoleEnum = z.enum(["RESPONSABLE", "COORDINATEUR", "MEMBRE"]);
+
+const poleAssignmentSchema = z.object({
+  poleId: z.string().min(1),
+  poleRole: poleRoleEnum.default("MEMBRE"),
+});
 
 const createInviteSchema = z
   .object({
@@ -24,13 +30,23 @@ const createInviteSchema = z
     role: z.enum(["ADMIN", "COORDINATEUR", "MEMBRE"]).default("MEMBRE"),
     poleId: z.string().optional(),
     poleIds: z.array(z.string().min(1)).max(2, "Un membre peut appartenir à 2 pôles maximum.").optional(),
+    poleAssignments: z
+      .array(poleAssignmentSchema)
+      .max(2, "Un membre peut appartenir à 2 pôles maximum.")
+      .optional(),
     teamIds: z.array(z.string()).min(1, "Sélectionnez au moins une équipe permanente."),
     isCommunityManager: z.boolean().default(false),
     isClientManager: z.boolean().default(false),
   })
-  .refine((data) => (data.poleIds && data.poleIds.length > 0) || Boolean(data.poleId), {
-    message: "Sélectionnez au moins un pôle.",
-  });
+  .refine(
+    (data) =>
+      (data.poleAssignments && data.poleAssignments.length > 0) ||
+      (data.poleIds && data.poleIds.length > 0) ||
+      Boolean(data.poleId),
+    {
+      message: "Sélectionnez au moins un pôle.",
+    }
+  );
 
 const resendInviteSchema = z.object({
   id: z.string().min(1, "Identifiant d'invitation requis."),
@@ -53,11 +69,25 @@ function getBaseUrl(req: NextRequest): string {
   return (process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, "");
 }
 
-function getInvitePoleIds(invite: { poleId: string | null; poleIds?: string | null }): string[] {
-  const parsed = safeJsonParse<string[]>(invite.poleIds, []);
-  const ids = Array.from(new Set(parsed.filter(Boolean)));
-  if (ids.length === 0 && invite.poleId) return [invite.poleId];
-  return ids;
+function getInvitePoleAssignments(invite: {
+  poleId: string | null;
+  poleIds?: string | null;
+  poleRoles?: string | null;
+}): { poleId: string; poleRole: string }[] {
+  const parsedIds = safeJsonParse<string[]>(invite.poleIds, []);
+  const roleMap = safeJsonParse<Record<string, string>>(invite.poleRoles, {});
+  const ids = Array.from(new Set(parsedIds.filter(Boolean)));
+  const finalIds = ids.length > 0 ? ids : invite.poleId ? [invite.poleId] : [];
+  return finalIds.map((poleId) => ({
+    poleId,
+    poleRole: roleMap[poleId] && POLE_ROLE_LABELS[roleMap[poleId]] ? roleMap[poleId] : "MEMBRE",
+  }));
+}
+
+function formatPoleSummaryForEmail(poles: { name: string; poleRole: string }[]): string {
+  return poles
+    .map((p) => `${p.name} (${POLE_ROLE_LABELS[p.poleRole] || p.poleRole})`)
+    .join(" & ");
 }
 
 // GET: admin lists all invitations (+ SMTP status), OR public checks single token via ?token=...
@@ -71,11 +101,12 @@ export async function GET(req: NextRequest) {
     if (!invite || invite.acceptedAt || invite.expiresAt < new Date()) {
       return NextResponse.json({ error: "Invitation invalide ou expirée." }, { status: 404 });
     }
-    const poleIds = getInvitePoleIds(invite);
+    const assignments = getInvitePoleAssignments(invite);
+    const roleByPole = new Map(assignments.map((a) => [a.poleId, a.poleRole]));
     const teamIds: string[] = safeJsonParse<string[]>(invite.teamIds, []);
-    const [poles, teams] = await Promise.all([
+    const [polesRaw, teams] = await Promise.all([
       prisma.pole.findMany({
-        where: { id: { in: poleIds } },
+        where: { id: { in: assignments.map((a) => a.poleId) } },
         select: { id: true, name: true, slug: true, color: true, softBg: true },
       }),
       prisma.team.findMany({
@@ -83,13 +114,14 @@ export async function GET(req: NextRequest) {
         select: { id: true, name: true },
       }),
     ]);
+    const poles = polesRaw.map((p) => ({ ...p, poleRole: roleByPole.get(p.id) || "MEMBRE" }));
     return NextResponse.json({
       invitation: {
         email: invite.email,
         fullName: invite.fullName,
         role: invite.role,
-        pole: poles[0] ?? invite.pole,
-        poles: poles.length > 0 ? poles : invite.pole ? [invite.pole] : [],
+        pole: poles[0] ?? (invite.pole ? { ...invite.pole, poleRole: "MEMBRE" } : null),
+        poles: poles.length > 0 ? poles : invite.pole ? [{ ...invite.pole, poleRole: "MEMBRE" }] : [],
         teams,
         isCommunityManager: invite.isCommunityManager,
         isClientManager: invite.isClientManager,
@@ -117,21 +149,24 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     invitations: invitations.map((inv) => {
-      const poleIds = getInvitePoleIds(inv);
-      const poles = poleIds
-        .map((pid) => poleById.get(pid))
+      const assignments = getInvitePoleAssignments(inv);
+      const poles = assignments
+        .map((a) => {
+          const p = poleById.get(a.poleId);
+          return p ? { ...p, poleRole: a.poleRole } : null;
+        })
         .filter((p): p is NonNullable<typeof p> => Boolean(p));
       return {
         ...inv,
-        poleIds,
-        poles: poles.length > 0 ? poles : inv.pole ? [inv.pole] : [],
+        poleIds: assignments.map((a) => a.poleId),
+        poles: poles.length > 0 ? poles : inv.pole ? [{ ...inv.pole, poleRole: "MEMBRE" }] : [],
       };
     }),
     smtpConfigured: isSmtpConfigured(),
   });
 }
 
-// POST: admin creates a single-use invitation link (Gmail only, 1 or 2 poles) and sends email if SMTP is configured
+// POST: admin creates a single-use invitation link (Gmail only, 1 or 2 poles with independent role per pole) and sends email if SMTP is configured
 export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if ("error" in auth) return auth.error;
@@ -152,31 +187,43 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Un compte avec cette adresse Gmail existe déjà." }, { status: 409 });
     }
 
-    const requestedPoleIds = Array.from(
-      new Set(
-        parsed.data.poleIds && parsed.data.poleIds.length > 0
-          ? parsed.data.poleIds
-          : parsed.data.poleId
-          ? [parsed.data.poleId]
-          : []
-      )
-    );
+    let requestedAssignments: { poleId: string; poleRole: string }[] = [];
+    if (parsed.data.poleAssignments && parsed.data.poleAssignments.length > 0) {
+      const seen = new Set<string>();
+      for (const a of parsed.data.poleAssignments) {
+        if (!seen.has(a.poleId)) {
+          seen.add(a.poleId);
+          requestedAssignments.push({ poleId: a.poleId, poleRole: a.poleRole });
+        }
+      }
+    } else if (parsed.data.poleIds && parsed.data.poleIds.length > 0) {
+      requestedAssignments = Array.from(new Set(parsed.data.poleIds)).map((poleId) => ({
+        poleId,
+        poleRole: "MEMBRE",
+      }));
+    } else if (parsed.data.poleId) {
+      requestedAssignments = [{ poleId: parsed.data.poleId, poleRole: "MEMBRE" }];
+    }
 
-    const [poles, teams] = await Promise.all([
+    const roleByPole = new Map(requestedAssignments.map((a) => [a.poleId, a.poleRole]));
+
+    const [polesRaw, teams] = await Promise.all([
       prisma.pole.findMany({
-        where: { id: { in: requestedPoleIds } },
+        where: { id: { in: requestedAssignments.map((a) => a.poleId) } },
         select: { id: true, name: true, slug: true, color: true, softBg: true },
       }),
       prisma.team.findMany({ where: { id: { in: parsed.data.teamIds } }, select: { id: true, name: true } }),
     ]);
-    if (poles.length === 0) {
+    if (polesRaw.length === 0) {
       return NextResponse.json({ error: "Pôle introuvable." }, { status: 400 });
     }
     if (teams.length === 0) {
       return NextResponse.json({ error: "Aucune équipe permanente valide sélectionnée." }, { status: 400 });
     }
 
+    const poles = polesRaw.map((p) => ({ ...p, poleRole: roleByPole.get(p.id) || "MEMBRE" }));
     const orderedPoleIds = poles.map((p) => p.id);
+    const poleRolesObj = Object.fromEntries(poles.map((p) => [p.id, p.poleRole]));
     const rawToken = generateSecureToken(24);
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
 
@@ -191,6 +238,7 @@ export async function POST(req: NextRequest) {
           role: parsed.data.role,
           poleId: orderedPoleIds[0],
           poleIds: JSON.stringify(orderedPoleIds),
+          poleRoles: JSON.stringify(poleRolesObj),
           teamIds: JSON.stringify(teams.map((t) => t.id)),
           isCommunityManager: parsed.data.isCommunityManager,
           isClientManager: parsed.data.isClientManager,
@@ -210,7 +258,7 @@ export async function POST(req: NextRequest) {
       fullName: parsed.data.fullName,
       inviteUrl,
       roleLabel: ROLE_LABELS[parsed.data.role] || parsed.data.role,
-      poleName: poles.map((p) => p.name).join(" & "),
+      poleName: formatPoleSummaryForEmail(poles),
       teamNames: teams.map((t) => t.name),
       invitedByName: auth.user.fullName,
       expiresAt,
@@ -283,11 +331,12 @@ export async function PATCH(req: NextRequest) {
       },
     });
 
-    const poleIds = getInvitePoleIds(existing);
+    const assignments = getInvitePoleAssignments(existing);
+    const roleByPole = new Map(assignments.map((a) => [a.poleId, a.poleRole]));
     const teamIds: string[] = safeJsonParse<string[]>(existing.teamIds, []);
-    const [poles, teams] = await Promise.all([
+    const [polesRaw, teams] = await Promise.all([
       prisma.pole.findMany({
-        where: { id: { in: poleIds } },
+        where: { id: { in: assignments.map((a) => a.poleId) } },
         select: { id: true, name: true, slug: true, color: true, softBg: true },
       }),
       prisma.team.findMany({
@@ -295,6 +344,7 @@ export async function PATCH(req: NextRequest) {
         select: { name: true },
       }),
     ]);
+    const poles = polesRaw.map((p) => ({ ...p, poleRole: roleByPole.get(p.id) || "MEMBRE" }));
 
     const inviteUrl = `${getBaseUrl(req)}/invite/${rawToken}`;
     const emailResult = await sendInvitationEmail({
@@ -303,7 +353,7 @@ export async function PATCH(req: NextRequest) {
       inviteUrl,
       roleLabel: ROLE_LABELS[existing.role] || existing.role,
       poleName:
-        poles.length > 0 ? poles.map((p) => p.name).join(" & ") : existing.pole?.name,
+        poles.length > 0 ? formatPoleSummaryForEmail(poles) : existing.pole?.name,
       teamNames: teams.map((t) => t.name),
       invitedByName: auth.user.fullName,
       expiresAt,
@@ -320,7 +370,7 @@ export async function PATCH(req: NextRequest) {
     });
 
     return NextResponse.json({
-      invitation: { ...updated, poleIds, poles },
+      invitation: { ...updated, poleIds: assignments.map((a) => a.poleId), poles },
       inviteUrl,
       emailSent: emailResult.sent,
       emailProvider: emailResult.provider,
@@ -371,7 +421,7 @@ export async function DELETE(req: NextRequest) {
   }
 }
 
-// PUT: invited member accepts invitation & creates account with 1 or 2 poles
+// PUT: invited member accepts invitation & creates account with 1 or 2 poles and their individual pole roles
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
@@ -396,7 +446,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Ce pseudo est déjà utilisé." }, { status: 409 });
     }
 
-    const poleIds = getInvitePoleIds(invite);
+    const assignments = getInvitePoleAssignments(invite);
     const teamIds: string[] = safeJsonParse<string[]>(invite.teamIds, []);
     const passwordHash = await hashPassword(parsed.data.password);
     const avatarColor = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
@@ -414,11 +464,14 @@ export async function PUT(req: NextRequest) {
           avatarColor,
           role: invite.role,
           status: "ACTIF",
-          poleId: poleIds[0] ?? invite.poleId,
+          poleId: assignments[0]?.poleId ?? invite.poleId,
           isCommunityManager: invite.isCommunityManager,
           isClientManager: invite.isClientManager,
           poles: {
-            create: poleIds.map((poleId) => ({ poleId })),
+            create: assignments.map((a) => ({
+              poleId: a.poleId,
+              poleRole: a.poleRole,
+            })),
           },
           teams: {
             create: teamIds.map((teamId) => ({ teamId })),

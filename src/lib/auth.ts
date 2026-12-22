@@ -15,6 +15,10 @@ export interface PoleSummary {
   softBg: string;
 }
 
+export interface UserPoleSummary extends PoleSummary {
+  poleRole: string; // RESPONSABLE | COORDINATEUR | MEMBRE
+}
+
 export interface SafeUser {
   id: string;
   email: string;
@@ -33,7 +37,7 @@ export interface SafeUser {
   isClientManager: boolean;
   poleId: string | null;
   pole: PoleSummary | null;
-  poles: PoleSummary[];
+  poles: UserPoleSummary[];
   teams: { id: string; slug: string; name: string; poleId: string }[];
 }
 
@@ -54,18 +58,18 @@ export const USER_RELATIONS_INCLUDE = {
 
 export function resolveUserPoles<T extends { id: string }>(
   primaryPole: T | null | undefined,
-  userPoles: { pole: T }[] | null | undefined
-): T[] {
-  const result: T[] = [];
+  userPoles: { pole: T; poleRole?: string | null }[] | null | undefined
+): (T & { poleRole: string })[] {
+  const result: (T & { poleRole: string })[] = [];
   const seen = new Set<string>();
   for (const up of userPoles || []) {
     if (up?.pole && !seen.has(up.pole.id)) {
       seen.add(up.pole.id);
-      result.push(up.pole);
+      result.push({ ...up.pole, poleRole: up.poleRole || "MEMBRE" });
     }
   }
   if (primaryPole && !seen.has(primaryPole.id)) {
-    result.unshift(primaryPole);
+    result.unshift({ ...primaryPole, poleRole: "MEMBRE" });
   }
   return result;
 }
@@ -104,7 +108,7 @@ export function serializeUser(user: {
   isClientManager: boolean;
   poleId: string | null;
   pole: PoleSummary | null;
-  poles?: { pole: PoleSummary }[];
+  poles?: { pole: PoleSummary; poleRole?: string | null }[];
   teams: { team: { id: string; slug: string; name: string; poleId: string } }[];
 }): SafeUser {
   let skills: string[] = [];

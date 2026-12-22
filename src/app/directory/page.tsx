@@ -6,7 +6,7 @@ import { Search, Github, Youtube, Globe, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, Modal, PageLoader } from "@/components/Brand";
-import { ROLE_LABELS } from "@/lib/utils";
+import { POLE_ROLE_LABELS, ROLE_LABELS } from "@/lib/utils";
 
 interface DirectoryMember {
   id: string;
@@ -23,7 +23,7 @@ interface DirectoryMember {
   isCommunityManager: boolean;
   isClientManager: boolean;
   pole: { id: string; slug: string; name: string } | null;
-  poles: { id: string; slug: string; name: string }[];
+  poles: { id: string; slug: string; name: string; poleRole?: string }[];
   teams: { id: string; name: string; slug: string }[];
   _count: { projectMemberships: number; assignedTasks: number };
 }
@@ -152,9 +152,18 @@ function DirectoryContent() {
               </div>
 
               <div className="flex flex-wrap gap-1.5">
-                {(m.poles && m.poles.length > 0 ? m.poles : m.pole ? [m.pole] : []).map((p) => (
-                  <CategoryTag key={p.id} category={p.slug} />
-                ))}
+                {(m.poles && m.poles.length > 0 ? m.poles : m.pole ? [m.pole] : []).map((p) => {
+                  const roleKey = "poleRole" in p && typeof p.poleRole === "string" ? p.poleRole : null;
+                  const pr = roleKey && roleKey !== "MEMBRE" ? POLE_ROLE_LABELS[roleKey] || roleKey : null;
+                  return (
+                    <span key={p.id} className="inline-flex items-center gap-1">
+                      <CategoryTag category={p.slug} />
+                      {pr && (
+                        <span className="text-[11px] font-bold text-mute">{pr}</span>
+                      )}
+                    </span>
+                  );
+                })}
                 {m.teams.map((t) => (
                   <span key={t.id} className="brut-tag bg-bg text-[11px]">
                     {t.name}
@@ -208,9 +217,16 @@ function DirectoryContent() {
                     : selected.pole
                     ? [selected.pole]
                     : []
-                  ).map((p) => (
-                    <CategoryTag key={p.id} category={p.slug} />
-                  ))}
+                  ).map((p) => {
+                    const roleKey = "poleRole" in p && typeof p.poleRole === "string" ? p.poleRole : null;
+                    const pr = roleKey ? POLE_ROLE_LABELS[roleKey] || roleKey : "Membre";
+                    return (
+                      <span key={p.id} className="inline-flex items-center gap-1">
+                        <CategoryTag category={p.slug} />
+                        <span className="text-xs font-semibold text-mute">{pr}</span>
+                      </span>
+                    );
+                  })}
                   {selected.teams.map((t) => (
                     <span key={t.id} className="brut-tag bg-bg">
                       {t.name}

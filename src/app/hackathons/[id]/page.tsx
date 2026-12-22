@@ -16,7 +16,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, Modal, PageLoader } from "@/components/Brand";
-import { formatFullDate } from "@/lib/utils";
+import { formatFullDate, POLE_ROLE_LABELS } from "@/lib/utils";
 
 interface HackMember {
   id: string;
@@ -30,7 +30,7 @@ interface HackMember {
     avatarColor: string;
     skills: string[];
     pole: { name: string } | null;
-    poles?: { id: string; name: string }[];
+    poles?: { id: string; name: string; poleRole?: string }[];
   };
 }
 
@@ -71,7 +71,7 @@ export default function HackathonDetailPage() {
   const router = useRouter();
   const { user, toast } = useAuth();
   const [hackathon, setHackathon] = useState<HackathonDetail | null>(null);
-  const [freeMembers, setFreeMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string; skills: string[]; pole: { name: string } | null; poles?: { id: string; name: string }[] }[]>([]);
+  const [freeMembers, setFreeMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string; skills: string[]; pole: { name: string } | null; poles?: { id: string; name: string; poleRole?: string }[] }[]>([]);
   const [loading, setLoading] = useState(true);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [teamName, setTeamName] = useState("");
@@ -370,7 +370,13 @@ export default function HackathonDetailPage() {
                   <p className="font-bold text-sm truncate">{m.fullName}</p>
                   <p className="text-[11px] text-mute">
                     {m.poles && m.poles.length > 0
-                      ? m.poles.map((p) => p.name).join(" · ")
+                      ? m.poles
+                          .map((p) =>
+                            p.poleRole && p.poleRole !== "MEMBRE"
+                              ? `${p.name} (${POLE_ROLE_LABELS[p.poleRole] || p.poleRole})`
+                              : p.name
+                          )
+                          .join(" · ")
                       : m.pole?.name || "—"}
                   </p>
                   <p className="text-[11px] text-mute truncate mt-0.5">
