@@ -12,6 +12,7 @@ import {
   Pencil,
   Trash2,
   TrendingUp,
+  Check,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
@@ -666,13 +667,24 @@ export function CommunityClient() {
         <form onSubmit={saveAccount} className="space-y-4">
           <div>
             <label className="block text-sm font-bold mb-1">URL du profil</label>
-            <input
-              type="text"
-              className="brut-field"
-              value={accForm.url}
-              onChange={(e) => handleUrlChange(e.target.value)}
-              placeholder="https://www.instagram.com/ahluu_dev ou https://github.com/AhluuDev"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                className="brut-field flex-1"
+                value={accForm.url}
+                onChange={(e) => handleUrlChange(e.target.value)}
+                placeholder="https://www.instagram.com/ahluu_dev ou https://github.com/AhluuDev"
+              />
+              {accForm.url.trim() && parseSocialUrl(accForm.url) && (
+                <span
+                  aria-label="Profil détecté"
+                  title="Profil détecté"
+                  className="w-8 h-8 rounded-full bg-[#22C55E] text-white border-2 border-ink flex items-center justify-center shrink-0 shadow-[2px_2px_0_#141414]"
+                >
+                  <Check size={16} strokeWidth={3} />
+                </span>
+              )}
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
