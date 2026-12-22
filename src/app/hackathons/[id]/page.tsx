@@ -12,11 +12,12 @@ import {
   ExternalLink,
   MessageSquare,
   Rocket,
+  Trash2,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, ListSkeleton, Modal } from "@/components/Brand";
-import { getCached, setCached } from "@/lib/clientCache";
+import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { formatFullDate } from "@/lib/utils";
 
 interface HackMember {
@@ -63,6 +64,7 @@ interface HackathonDetail {
   registrationDeadline: string;
   minTeamSize: number;
   maxTeamSize: number;
+  createdById?: string;
   resources: { label: string; url: string }[];
   teams: HackTeam[];
 }
@@ -77,6 +79,8 @@ export default function HackathonDetailPage() {
   const [freeMembers, setFreeMembers] = useState<FreeMember[]>(cachedHackathon?.freeMembers || []);
   const [loading, setLoading] = useState(!cachedHackathon);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [teamName, setTeamName] = useState("");
   const [teamDesc, setTeamDesc] = useState("");
   const [neededSkills, setNeededSkills] = useState("");
@@ -135,6 +139,30 @@ export default function HackathonDetailPage() {
     }
   }
 
+  async function handleDelete() {
+    if (!id) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/hackathons/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Suppression impossible.", "error");
+        return;
+      }
+      invalidateCached("hackathons");
+      invalidateCached(`hackathon:${id}`);
+      invalidateCached("calendar");
+      invalidateCached("channels");
+      toast("Hackathon supprimé.");
+      router.push("/hackathons");
+      router.refresh();
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (loading) return <AppShell><div className="p-5 sm:p-8 w-full"><ListSkeleton /></div></AppShell>;
   if (!hackathon) {
     return (
@@ -148,6 +176,7 @@ export default function HackathonDetailPage() {
   }
 
   const canPromote = user?.role === "ADMIN" || user?.role === "COORDINATEUR";
+  const canDelete = user?.role === "ADMIN" || (!!user?.id && hackathon.createdById === user.id);
 
   return (
     <AppShell>
@@ -165,9 +194,20 @@ export default function HackathonDetailPage() {
               <p className="text-acc font-semibold">{hackathon.theme}</p>
               <p className="text-sm text-mute mt-1 max-w-2xl">{hackathon.description}</p>
             </div>
-            <button type="button" onClick={() => setCreateTeamOpen(true)} className="brut-btn">
-              <Plus size={18} /> Créer une équipe
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button type="button" onClick={() => setCreateTeamOpen(true)} className="brut-btn">
+                <Plus size={18} /> Créer une équipe
+              </button>
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteOpen(true)}
+                  className="brut-btn brut-btn-danger"
+                >
+                  <Trash2 size={16} /> Supprimer
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -411,6 +451,33 @@ export default function HackathonDetailPage() {
             <button type="submit" className="brut-btn">Créer</button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => !deleting && setDeleteOpen(false)}
+        title="Supprimer ce hackathon ?"
+        subtitle={`« ${hackathon.name} » ainsi que ses équipes, tâches, ressources et salons associés seront supprimés définitivement. Les projets déjà promus seront conservés.`}
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setDeleteOpen(false)}
+            className="brut-btn brut-btn-sec"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleDelete}
+            className="brut-btn brut-btn-danger"
+          >
+            <Trash2 size={15} />
+            {deleting ? "Suppression..." : "Supprimer"}
+          </button>
+        </div>
       </Modal>
     </AppShell>
   );

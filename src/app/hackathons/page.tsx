@@ -2,11 +2,11 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Trophy, Calendar, Users, ArrowRight } from "lucide-react";
+import { Plus, Trophy, Calendar, Users, ArrowRight, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { CardGridSkeleton, EmptyState, Modal } from "@/components/Brand";
-import { getCached, setCached } from "@/lib/clientCache";
+import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { formatFullDate } from "@/lib/utils";
 
 interface HackathonItem {
@@ -20,6 +20,7 @@ interface HackathonItem {
   minTeamSize: number;
   maxTeamSize: number;
   status: string;
+  createdById?: string;
   _count: { teams: number; members: number };
 }
 
@@ -29,6 +30,8 @@ export default function HackathonsPage() {
   const [hackathons, setHackathons] = useState<HackathonItem[]>(cached || []);
   const [loading, setLoading] = useState(!cached);
   const [createOpen, setCreateOpen] = useState(false);
+  const [hackathonToDelete, setHackathonToDelete] = useState<HackathonItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [form, setForm] = useState({
     name: "",
     theme: "",
@@ -78,6 +81,30 @@ export default function HackathonsPage() {
     loadHackathons();
   }
 
+  async function handleDeleteHackathon() {
+    if (!hackathonToDelete) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/hackathons/${encodeURIComponent(hackathonToDelete.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Suppression impossible.", "error");
+        return;
+      }
+      setHackathons((prev) => prev.filter((h) => h.id !== hackathonToDelete.id));
+      invalidateCached("hackathons");
+      invalidateCached(`hackathon:${hackathonToDelete.id}`);
+      invalidateCached("calendar");
+      invalidateCached("channels");
+      toast("Hackathon supprimé.");
+      setHackathonToDelete(null);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const canCreate = user?.role === "ADMIN" || user?.role === "COORDINATEUR";
 
   return (
@@ -108,37 +135,57 @@ export default function HackathonsPage() {
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {hackathons.map((h) => (
-              <Link
-                key={h.id}
-                href={`/hackathons/${h.id}`}
-                className="brut-card brut-card-interactive p-6 flex flex-col justify-between gap-5"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="brut-tag brut-tag-yel">
-                      <Trophy size={13} /> Hackathon
-                    </span>
-                    <span className="brut-tag bg-bg text-[11px]">{h.status}</span>
-                  </div>
-                  <h2 className="text-xl font-bold">{h.name}</h2>
-                  <p className="text-sm font-semibold text-acc mt-1">{h.theme}</p>
-                  <p className="text-sm text-mute mt-2 line-clamp-2">{h.description}</p>
-                </div>
+            {hackathons.map((h) => {
+              const canDelete = user?.role === "ADMIN" || (!!user?.id && h.createdById === user.id);
+              return (
+                <div
+                  key={h.id}
+                  className="brut-card brut-card-interactive p-6 flex flex-col justify-between gap-5"
+                >
+                  <Link href={`/hackathons/${h.id}`} className="block group">
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span className="brut-tag brut-tag-yel">
+                        <Trophy size={13} /> Hackathon
+                      </span>
+                      <span className="brut-tag bg-bg text-[11px]">{h.status}</span>
+                    </div>
+                    <h2 className="text-xl font-bold group-hover:text-acc transition-colors">
+                      {h.name}
+                    </h2>
+                    <p className="text-sm font-semibold text-acc mt-1">{h.theme}</p>
+                    <p className="text-sm text-mute mt-2 line-clamp-2">{h.description}</p>
+                  </Link>
 
-                <div className="pt-3 border-t border-line flex items-center justify-between gap-3 flex-wrap text-xs text-mute">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Calendar size={14} /> {formatFullDate(h.startDate)}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Users size={14} /> {h._count.teams} équipe(s) · taille {h.minTeamSize}–{h.maxTeamSize}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-ink font-bold">
-                    Ouvrir <ArrowRight size={14} />
-                  </span>
+                  <div className="pt-3 border-t border-line flex items-center justify-between gap-3 flex-wrap text-xs text-mute">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar size={14} /> {formatFullDate(h.startDate)}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users size={14} /> {h._count.teams} équipe(s) · taille {h.minTeamSize}–{h.maxTeamSize}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/hackathons/${h.id}`}
+                        className="inline-flex items-center gap-1 text-ink font-bold hover:text-acc transition-colors"
+                      >
+                        Ouvrir <ArrowRight size={14} />
+                      </Link>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setHackathonToDelete(h)}
+                          aria-label="Supprimer le hackathon"
+                          title="Supprimer le hackathon"
+                          className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi transition-colors"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </Link>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -190,6 +237,37 @@ export default function HackathonsPage() {
             <button type="submit" className="brut-btn">Créer</button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={!!hackathonToDelete}
+        onClose={() => !deleting && setHackathonToDelete(null)}
+        title="Supprimer ce hackathon ?"
+        subtitle={
+          hackathonToDelete
+            ? `« ${hackathonToDelete.name} » ainsi que ses équipes, tâches, ressources et salons associés seront supprimés définitivement. Les projets déjà promus seront conservés.`
+            : undefined
+        }
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setHackathonToDelete(null)}
+            className="brut-btn brut-btn-sec"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleDeleteHackathon}
+            className="brut-btn brut-btn-danger"
+          >
+            <Trash2 size={15} />
+            {deleting ? "Suppression..." : "Supprimer"}
+          </button>
+        </div>
       </Modal>
     </AppShell>
   );

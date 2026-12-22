@@ -400,3 +400,31 @@ export async function POST(
     return NextResponse.json({ error: e.error }, { status: e.status });
   }
 }
+
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+  const { id } = await context.params;
+
+  try {
+    const hackathon = await prisma.hackathon.findUnique({ where: { id } });
+    if (!hackathon) {
+      return NextResponse.json({ error: "Hackathon introuvable." }, { status: 404 });
+    }
+    if (hackathon.createdById !== auth.user.id && auth.user.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Seul le créateur de ce hackathon ou l'administrateur peut le supprimer." },
+        { status: 403 }
+      );
+    }
+
+    await prisma.hackathon.delete({ where: { id } });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
