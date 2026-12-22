@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, Bell, Plus, Calendar, Check, Flag } from "lucide-react";
+import { Search, Bell, Plus, Calendar, Check, Flag, Pencil } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, DashboardSkeleton, Modal } from "@/components/Brand";
@@ -40,7 +40,7 @@ interface DashboardAnnouncement {
   title: string;
   content: string;
   createdAt: string;
-  author: { fullName: string };
+  author: { id?: string; fullName: string };
 }
 
 interface DashboardEvent {
@@ -83,6 +83,7 @@ export function DashboardClient() {
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [announceOpen, setAnnounceOpen] = useState(false);
+  const [editingAnnounceId, setEditingAnnounceId] = useState<string | null>(null);
   const [announceTitle, setAnnounceTitle] = useState("");
   const [announceContent, setAnnounceContent] = useState("");
 
@@ -130,20 +131,44 @@ export function DashboardClient() {
     loadDashboard();
   }
 
-  async function createAnnouncement(e: React.FormEvent) {
+  function openNewAnnouncement() {
+    setEditingAnnounceId(null);
+    setAnnounceTitle("");
+    setAnnounceContent("");
+    setAnnounceOpen(true);
+  }
+
+  function openEditAnnouncement() {
+    if (!announcement) return;
+    setEditingAnnounceId(announcement.id);
+    setAnnounceTitle(announcement.title);
+    setAnnounceContent(announcement.content);
+    setAnnounceOpen(true);
+  }
+
+  async function saveAnnouncement(e: React.FormEvent) {
     e.preventDefault();
+    const isEditing = Boolean(editingAnnounceId);
     const res = await fetch("/api/announcements", {
-      method: "POST",
+      method: isEditing ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: announceTitle, content: announceContent, isPinned: true }),
+      body: JSON.stringify(
+        isEditing
+          ? { id: editingAnnounceId, title: announceTitle, content: announceContent }
+          : { title: announceTitle, content: announceContent, isPinned: true }
+      ),
     });
-    if (res.ok) {
-      toast("Annonce publiée !");
-      setAnnounceOpen(false);
-      setAnnounceTitle("");
-      setAnnounceContent("");
-      loadDashboard();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(data.error || "Impossible d'enregistrer l'annonce.", "error");
+      return;
     }
+    toast(isEditing ? "Annonce modifiée !" : "Annonce publiée !");
+    setAnnounceOpen(false);
+    setEditingAnnounceId(null);
+    setAnnounceTitle("");
+    setAnnounceContent("");
+    loadDashboard();
   }
 
   const filteredTasks = searchInput.trim()
@@ -155,6 +180,10 @@ export function DashboardClient() {
     : tasks;
 
   const canAnnounce = user?.role === "ADMIN" || user?.role === "COORDINATEUR";
+  const canEditAnnouncement =
+    !!announcement &&
+    !!user &&
+    (announcement.author.id === user.id || user.role === "ADMIN");
 
   return (
     <AppShell>
@@ -344,17 +373,30 @@ export function DashboardClient() {
           <aside className="w-full xl:w-[300px] xl:flex-[0_0_300px] border-t-2 xl:border-t-0 xl:border-l-2 border-ink px-6 py-7 flex flex-col gap-7">
             {/* Yellow Announcement Card */}
             <section className="brut-announce">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="text-[18px] font-bold tracking-[-0.01em]">Annonce</h2>
-                {canAnnounce && (
-                  <button
-                    type="button"
-                    onClick={() => setAnnounceOpen(true)}
-                    className="text-xs font-bold underline"
-                  >
-                    Publier
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {canEditAnnouncement && (
+                    <button
+                      type="button"
+                      onClick={openEditAnnouncement}
+                      aria-label="Modifier l'annonce"
+                      title="Modifier l'annonce"
+                      className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-tint transition-colors"
+                    >
+                      <Pencil size={13} strokeWidth={2.2} />
+                    </button>
+                  )}
+                  {canAnnounce && (
+                    <button
+                      type="button"
+                      onClick={openNewAnnouncement}
+                      className="text-xs font-bold underline"
+                    >
+                      Publier
+                    </button>
+                  )}
+                </div>
               </div>
               {announcement ? (
                 <>
@@ -453,11 +495,18 @@ export function DashboardClient() {
 
       <Modal
         open={announceOpen}
-        onClose={() => setAnnounceOpen(false)}
-        title="Publier une annonce"
-        subtitle="Elle sera épinglée en jaune sur le tableau de bord de toute la team."
+        onClose={() => {
+          setAnnounceOpen(false);
+          setEditingAnnounceId(null);
+        }}
+        title={editingAnnounceId ? "Modifier l’annonce" : "Publier une annonce"}
+        subtitle={
+          editingAnnounceId
+            ? "Mettez à jour le titre ou le message de l’annonce épinglée."
+            : "Elle sera épinglée en jaune sur le tableau de bord de toute la team."
+        }
       >
-        <form onSubmit={createAnnouncement} className="space-y-4">
+        <form onSubmit={saveAnnouncement} className="space-y-4">
           <div>
             <label className="block text-sm font-bold mb-1">Titre *</label>
             <input
@@ -480,11 +529,18 @@ export function DashboardClient() {
             />
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setAnnounceOpen(false)} className="brut-btn brut-btn-sec">
+            <button
+              type="button"
+              onClick={() => {
+                setAnnounceOpen(false);
+                setEditingAnnounceId(null);
+              }}
+              className="brut-btn brut-btn-sec"
+            >
               Annuler
             </button>
             <button type="submit" className="brut-btn">
-              Publier l’annonce
+              {editingAnnounceId ? "Enregistrer" : "Publier l’annonce"}
             </button>
           </div>
         </form>

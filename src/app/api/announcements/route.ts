@@ -74,6 +74,53 @@ export async function POST(req: NextRequest) {
   }
 }
 
+const updateAnnouncementSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(2, "Titre requis (2 caractères min).").max(120),
+  content: z.string().trim().min(2, "Message requis (2 caractères min).").max(1000),
+});
+
+export async function PATCH(req: NextRequest) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await req.json();
+    const parsed = updateAnnouncementSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message || "Données invalides." }, { status: 400 });
+    }
+
+    const existing = await prisma.announcement.findUnique({ where: { id: parsed.data.id } });
+    if (!existing) {
+      return NextResponse.json({ error: "Annonce introuvable." }, { status: 404 });
+    }
+    if (existing.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Seul l'auteur de cette annonce ou l'administrateur peut la modifier." },
+        { status: 403 }
+      );
+    }
+
+    const announcement = await prisma.announcement.update({
+      where: { id: existing.id },
+      data: {
+        title: parsed.data.title,
+        content: parsed.data.content,
+      },
+      include: {
+        author: { select: { id: true, fullName: true, pseudo: true } },
+        pole: { select: { id: true, name: true, slug: true } },
+      },
+    });
+
+    return NextResponse.json({ announcement });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
+
 export async function DELETE(req: NextRequest) {
   const auth = await requireCoordinatorOrAdmin();
   if ("error" in auth) return auth.error;
