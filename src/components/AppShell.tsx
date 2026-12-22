@@ -22,8 +22,8 @@ import {
   X,
   Search,
   Bell,
-  PanelLeftClose,
-  PanelLeftOpen,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { AhluuLogo, Avatar, Modal, PageLoader } from "./Brand";
@@ -132,37 +132,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const renderSidebarContent = (isCompact: boolean) => (
     <div className="flex flex-col h-full">
-      <div
-        className={`flex items-center pb-5 pt-0.5 ${
-          isCompact ? "flex-col gap-3 px-0" : "justify-between gap-2 px-1"
+      <Link
+        href="/"
+        title="Ahluu Bi"
+        className={`flex items-center gap-2.5 pb-5 pt-0.5 ${
+          isCompact ? "justify-center px-0" : "px-2"
         }`}
       >
-        <Link
-          href="/"
-          title="Ahluu Bi"
-          className={`flex items-center gap-2.5 min-w-0 ${isCompact ? "justify-center" : "px-1"}`}
-        >
-          <AhluuLogo size={isCompact ? 34 : 38} />
-          {!isCompact && (
-            <div className="min-w-0">
-              <p className="brand text-[19px] font-bold leading-[1.1] tracking-[-0.01em] truncate">
-                Ahluu Bi
-              </p>
-              <p className="text-[13px] text-mute truncate">AhluuDev</p>
-            </div>
-          )}
-        </Link>
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          title={isCompact ? "Déplier la barre latérale" : "Réduire la barre latérale"}
-          aria-label={isCompact ? "Déplier la barre latérale" : "Réduire la barre latérale"}
-          aria-expanded={!isCompact}
-          className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg border-2 border-ink bg-bg hover:bg-tint transition-colors flex-none"
-        >
-          {isCompact ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-        </button>
-      </div>
+        <AhluuLogo size={isCompact ? 34 : 38} />
+        {!isCompact && (
+          <div className="min-w-0">
+            <p className="brand text-[19px] font-bold leading-[1.1] tracking-[-0.01em] truncate">
+              Ahluu Bi
+            </p>
+            <p className="text-[13px] text-mute truncate">AhluuDev</p>
+          </div>
+        )}
+      </Link>
 
       <nav className="flex flex-col gap-0.5 flex-1 overflow-y-auto pr-0.5">
         {mainNav.map((item) => {
@@ -300,6 +286,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           collapsed ? "w-[76px] px-2" : "w-[240px] px-3.5"
         }`}
       >
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          title={collapsed ? "Déplier la barre latérale" : "Réduire la barre latérale"}
+          aria-label={collapsed ? "Déplier la barre latérale" : "Réduire la barre latérale"}
+          aria-expanded={!collapsed}
+          className="absolute -right-[13px] top-7 z-30 inline-flex items-center justify-center w-[26px] h-[26px] rounded-full border-2 border-ink bg-white hover:bg-yel shadow-brut-sm transition-colors"
+        >
+          {collapsed ? (
+            <ChevronRight size={14} strokeWidth={2.5} />
+          ) : (
+            <ChevronLeft size={14} strokeWidth={2.5} />
+          )}
+        </button>
         {renderSidebarContent(collapsed)}
       </aside>
 
