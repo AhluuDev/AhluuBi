@@ -95,13 +95,17 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { ideaId, toggleVote, status, transformToProject, category, leadId } = body as {
+    const { ideaId, toggleVote, status, transformToProject, category, leadId, editIdea, title, description, poleId } = body as {
       ideaId: string;
       toggleVote?: boolean;
       status?: "OUVERTE" | "RETENUE" | "REFUSEE";
       transformToProject?: boolean;
       category?: "DEVELOPPEMENT" | "AUDIOVISUEL" | "CLIENT" | "INTERNE";
       leadId?: string;
+      editIdea?: boolean;
+      title?: string;
+      description?: string;
+      poleId?: string | null;
     };
 
     if (!ideaId) return NextResponse.json({ error: "ideaId requis." }, { status: 400 });
@@ -121,6 +125,37 @@ export async function PATCH(req: NextRequest) {
       }
       const voteCount = await prisma.ideaVote.count({ where: { ideaId } });
       return NextResponse.json({ hasVoted: !existing, voteCount });
+    }
+
+    if (editIdea || title !== undefined || description !== undefined || poleId !== undefined) {
+      if (idea.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Seul l'auteur de cette idée ou l'administrateur peut la modifier." },
+          { status: 403 }
+        );
+      }
+      const parsed = createIdeaSchema.safeParse({
+        title: title ?? idea.title,
+        description: description ?? idea.description,
+        poleId: poleId !== undefined ? poleId : idea.poleId,
+      });
+      if (!parsed.success) {
+        return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
+      }
+      const updated = await prisma.idea.update({
+        where: { id: ideaId },
+        data: {
+          title: parsed.data.title.trim(),
+          description: parsed.data.description.trim(),
+          poleId: parsed.data.poleId || null,
+        },
+        include: {
+          author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+          pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
+          project: { select: { id: true, name: true } },
+        },
+      });
+      return NextResponse.json({ idea: updated });
     }
 
     const priv = await requireCoordinatorOrAdmin();

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, ArrowBigUp, CheckCircle2, Rocket, XCircle, Trash2 } from "lucide-react";
+import { Plus, ArrowBigUp, CheckCircle2, Rocket, XCircle, Pencil, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
@@ -31,6 +31,8 @@ export default function IdeasPage() {
   const [loading, setLoading] = useState(!cachedIdeas);
   const [sort, setSort] = useState("popular");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingIdea, setEditingIdea] = useState<IdeaItem | null>(null);
+  const [saving, setSaving] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [poleId, setPoleId] = useState("");
@@ -115,19 +117,73 @@ export default function IdeasPage() {
     }
   }
 
-  async function handleCreate(e: React.FormEvent) {
+  function openCreateIdea() {
+    setEditingIdea(null);
+    setTitle("");
+    setDescription("");
+    setPoleId("");
+    setCreateOpen(true);
+  }
+
+  function openEditIdea(idea: IdeaItem) {
+    setEditingIdea(idea);
+    setTitle(idea.title);
+    setDescription(idea.description);
+    setPoleId(idea.pole?.id || "");
+    setCreateOpen(true);
+  }
+
+  async function handleSaveIdea(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/ideas", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, description, poleId: poleId || null }),
-    });
-    if (res.ok) {
+    setSaving(true);
+    try {
+      if (editingIdea) {
+        const res = await fetch("/api/ideas", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ideaId: editingIdea.id,
+            editIdea: true,
+            title,
+            description,
+            poleId: poleId || null,
+          }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast(d.error || "Modification impossible.", "error");
+          return;
+        }
+        invalidateCached("ideas:");
+        toast("Idée modifiée !");
+        setCreateOpen(false);
+        setEditingIdea(null);
+        setTitle("");
+        setDescription("");
+        setPoleId("");
+        await loadIdeas();
+        return;
+      }
+
+      const res = await fetch("/api/ideas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description, poleId: poleId || null }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || "Erreur.", "error");
+        return;
+      }
+      invalidateCached("ideas:");
       toast("Idée soumise à la team !");
       setCreateOpen(false);
       setTitle("");
       setDescription("");
-      loadIdeas();
+      setPoleId("");
+      await loadIdeas();
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -166,7 +222,7 @@ export default function IdeasPage() {
               Proposez vos idées de projets, votez pour vos préférées et transformez-les en réalisations.
             </p>
           </div>
-          <button type="button" onClick={() => setCreateOpen(true)} className="brut-btn">
+          <button type="button" onClick={openCreateIdea} className="brut-btn">
             <Plus size={18} /> Proposer une idée
           </button>
         </div>
@@ -287,15 +343,26 @@ export default function IdeasPage() {
                         </>
                       )}
                       {(idea.author.id === user?.id || user?.role === "ADMIN") && (
-                        <button
-                          type="button"
-                          onClick={() => setIdeaToDelete(idea)}
-                          aria-label="Supprimer l'idée"
-                          title="Supprimer l'idée"
-                          className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi transition-colors"
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditIdea(idea)}
+                            aria-label="Modifier l'idée"
+                            title="Modifier l'idée"
+                            className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-yel transition-colors"
+                          >
+                            <Pencil size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIdeaToDelete(idea)}
+                            aria-label="Supprimer l'idée"
+                            title="Supprimer l'idée"
+                            className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi transition-colors"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -306,8 +373,16 @@ export default function IdeasPage() {
         )}
       </div>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Proposer une idée">
-        <form onSubmit={handleCreate} className="space-y-4">
+      <Modal
+        open={createOpen}
+        onClose={() => {
+          if (saving) return;
+          setCreateOpen(false);
+          setEditingIdea(null);
+        }}
+        title={editingIdea ? "Modifier l’idée" : "Proposer une idée"}
+      >
+        <form onSubmit={handleSaveIdea} className="space-y-4">
           <div>
             <label className="block text-sm font-bold mb-1">Titre *</label>
             <input
@@ -341,11 +416,19 @@ export default function IdeasPage() {
             />
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="brut-btn brut-btn-sec">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setCreateOpen(false);
+                setEditingIdea(null);
+              }}
+              className="brut-btn brut-btn-sec"
+            >
               Annuler
             </button>
-            <button type="submit" className="brut-btn">
-              Publier l’idée
+            <button type="submit" disabled={saving} className="brut-btn">
+              {saving ? "Enregistrement..." : editingIdea ? "Enregistrer" : "Publier l’idée"}
             </button>
           </div>
         </form>
