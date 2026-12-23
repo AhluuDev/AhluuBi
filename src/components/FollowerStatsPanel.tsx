@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { BarChart3 } from "lucide-react";
 import type { FollowerStatsPayload } from "@/lib/socialSnapshots";
 import { SOCIAL_PLATFORM_LABELS } from "@/lib/utils";
@@ -34,12 +34,28 @@ function formatShortDate(isoDay: string): string {
 export function FollowerStatsPanel({
   followerStats,
   totalFollowers,
+  totalPosts,
 }: {
   followerStats: FollowerStatsPayload;
   totalFollowers: number;
+  totalPosts: number;
 }) {
+  const [metric, setMetric] = useState<"followers" | "posts">("followers");
   const { breakdown, history } = followerStats;
   if (!breakdown.length) return null;
+
+  const isPosts = metric === "posts";
+  const unitLabel = isPosts ? "publications" : "abonnés";
+  const activeTotal = isPosts ? totalPosts : totalFollowers;
+  const accentAreaColor = isPosts ? "#FF6B2C" : "#3B82F6";
+
+  const items = breakdown
+    .map((b) => ({
+      ...b,
+      value: isPosts ? b.postsCount : b.followersCount,
+      pct: isPosts ? b.postsSharePct : b.sharePct,
+    }))
+    .sort((a, b) => b.value - a.value);
 
   // --- 1. Vertical Bar Chart (SVG) ---
   const barW = 360;
@@ -47,8 +63,8 @@ export function FollowerStatsPanel({
   const barPad = { top: 20, right: 16, bottom: 36, left: 16 };
   const barInnerW = barW - barPad.left - barPad.right;
   const barInnerH = barH - barPad.top - barPad.bottom;
-  const maxVal = Math.max(...breakdown.map((b) => b.followersCount), 1);
-  const slotW = barInnerW / breakdown.length;
+  const maxVal = Math.max(...items.map((b) => b.value), 1);
+  const slotW = barInnerW / items.length;
   const colW = Math.min(54, Math.max(18, slotW * 0.58));
 
   // --- 2. Donut Chart (SVG) ---
@@ -58,10 +74,10 @@ export function FollowerStatsPanel({
   const radius = 64;
   const strokeW = 28;
   const circumference = 2 * Math.PI * radius;
-  const positiveItems = breakdown.filter((b) => b.followersCount > 0);
+  const positiveItems = items.filter((b) => b.value > 0);
   let cumulativePct = 0;
   const donutSegments = positiveItems.map((item) => {
-    const fraction = item.followersCount / Math.max(totalFollowers, 1);
+    const fraction = item.value / Math.max(activeTotal, 1);
     const dashLen = fraction * circumference;
     const dashOffset = -cumulativePct * circumference;
     cumulativePct += fraction;
@@ -80,8 +96,10 @@ export function FollowerStatsPanel({
   const lInnerW = lineW - lPad.left - lPad.right;
   const lInnerH = lineH - lPad.top - lPad.bottom;
 
-  const linePts = history.length ? history : [{ date: new Date().toISOString().slice(0, 10), total: totalFollowers }];
-  const lVals = linePts.map((p) => p.total);
+  const linePts = history.length
+    ? history.map((h) => ({ date: h.date, val: isPosts ? h.postsTotal : h.total }))
+    : [{ date: new Date().toISOString().slice(0, 10), val: activeTotal }];
+  const lVals = linePts.map((p) => p.val);
   const lMin = Math.min(...lVals, 0);
   const lMax = Math.max(...lVals, 1);
   const lRange = Math.max(lMax - lMin, 1);
@@ -89,7 +107,7 @@ export function FollowerStatsPanel({
   const coords = linePts.map((pt, idx) => {
     const x =
       linePts.length === 1 ? lineW / 2 : lPad.left + (idx / (linePts.length - 1)) * lInnerW;
-    const y = lPad.top + lInnerH - ((pt.total - lMin) / lRange) * lInnerH;
+    const y = lPad.top + lInnerH - ((pt.val - lMin) / lRange) * lInnerH;
     return { ...pt, x, y };
   });
 
@@ -101,22 +119,51 @@ export function FollowerStatsPanel({
 
   return (
     <section className="brut-card p-5 space-y-5">
-      <div className="flex items-center gap-2">
-        <span className="w-8 h-8 rounded-lg border-2 border-ink bg-yel flex items-center justify-center">
-          <BarChart3 size={17} />
-        </span>
-        <h2 className="text-lg font-bold leading-tight">Statistiques des abonnés</h2>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2">
+          <span className="w-8 h-8 rounded-lg border-2 border-ink bg-yel flex items-center justify-center">
+            <BarChart3 size={17} />
+          </span>
+          <h2 className="text-lg font-bold leading-tight">Statistiques</h2>
+        </div>
+
+        <div className="inline-flex rounded-xl border-2 border-ink bg-bg p-1 gap-1">
+          <button
+            type="button"
+            onClick={() => setMetric("followers")}
+            className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+              metric === "followers"
+                ? "bg-yel border-2 border-ink text-ink shadow-[2px_2px_0_#141414]"
+                : "text-mute hover:text-ink border-2 border-transparent"
+            }`}
+          >
+            Abonnés
+          </button>
+          <button
+            type="button"
+            onClick={() => setMetric("posts")}
+            className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+              metric === "posts"
+                ? "bg-yel border-2 border-ink text-ink shadow-[2px_2px_0_#141414]"
+                : "text-mute hover:text-ink border-2 border-transparent"
+            }`}
+          >
+            Publications
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Bar chart */}
         <div className="rounded-xl border-2 border-ink bg-bg p-4 space-y-2">
-          <p className="text-xs font-bold uppercase text-mute">Comparaison par réseau</p>
+          <p className="text-xs font-bold uppercase text-mute">
+            {isPosts ? "Publications par réseau" : "Abonnés par réseau"}
+          </p>
           <svg
             viewBox={`0 0 ${barW} ${barH}`}
             className="w-full h-[190px]"
             role="img"
-            aria-label="Graphique en barres des abonnés par réseau"
+            aria-label={`Graphique en barres des ${unitLabel} par réseau`}
           >
             {[0, 0.33, 0.66, 1].map((t) => {
               const y = barPad.top + barInnerH * (1 - t);
@@ -135,10 +182,10 @@ export function FollowerStatsPanel({
               );
             })}
 
-            {breakdown.map((item, idx) => {
+            {items.map((item, idx) => {
               const h =
-                item.followersCount > 0
-                  ? Math.max(8, (item.followersCount / maxVal) * barInnerH)
+                item.value > 0
+                  ? Math.max(8, (item.value / maxVal) * barInnerH)
                   : 4;
               const x = barPad.left + idx * slotW + (slotW - colW) / 2;
               const y = barPad.top + barInnerH - h;
@@ -147,8 +194,7 @@ export function FollowerStatsPanel({
                 PLATFORM_SHORT[item.platform] || item.displayName.slice(0, 3).toUpperCase();
               return (
                 <g key={item.id}>
-                  <title>{`${item.displayName} (${SOCIAL_PLATFORM_LABELS[item.platform] || item.platform}) : ${item.followersCount.toLocaleString("fr-FR")} abonnés`}</title>
-                  {/* Hard neo-brutalist shadow */}
+                  <title>{`${item.displayName} (${SOCIAL_PLATFORM_LABELS[item.platform] || item.platform}) : ${item.value.toLocaleString("fr-FR")} ${unitLabel}`}</title>
                   <rect
                     x={x + 3}
                     y={y + 3}
@@ -163,7 +209,7 @@ export function FollowerStatsPanel({
                     width={colW}
                     height={h}
                     rx={6}
-                    fill={item.followersCount > 0 ? color : "#FFFFFF"}
+                    fill={item.value > 0 ? color : "#FFFFFF"}
                     stroke="#141414"
                     strokeWidth={2}
                   />
@@ -185,15 +231,16 @@ export function FollowerStatsPanel({
 
         {/* Donut chart */}
         <div className="rounded-xl border-2 border-ink bg-bg p-4 flex flex-col justify-between gap-3">
-          <p className="text-xs font-bold uppercase text-mute">Répartition de l’audience</p>
+          <p className="text-xs font-bold uppercase text-mute">
+            {isPosts ? "Répartition des publications" : "Répartition des abonnés"}
+          </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-6 flex-1">
             <svg
               viewBox={`0 0 ${donutSize} ${donutSize}`}
               className="w-[164px] h-[164px] shrink-0"
               role="img"
-              aria-label="Graphique circulaire de répartition des abonnés"
+              aria-label={`Graphique circulaire de répartition des ${unitLabel}`}
             >
-              {/* Outer neo-brutalist ink ring */}
               <circle
                 cx={cx}
                 cy={cy}
@@ -227,12 +274,11 @@ export function FollowerStatsPanel({
                       strokeDasharray={`${seg.dashLen} ${circumference}`}
                       strokeDashoffset={seg.dashOffset}
                     >
-                      <title>{`${seg.displayName} : ${seg.followersCount.toLocaleString("fr-FR")} abonnés (${seg.sharePct} %)`}</title>
+                      <title>{`${seg.displayName} : ${seg.value.toLocaleString("fr-FR")} ${unitLabel} (${seg.pct} %)`}</title>
                     </circle>
                   ))}
                 </g>
               )}
-              {/* Inner cutout */}
               <circle
                 cx={cx}
                 cy={cy}
@@ -244,7 +290,7 @@ export function FollowerStatsPanel({
             </svg>
 
             <div className="flex flex-col gap-2 min-w-[120px]">
-              {breakdown.map((item) => {
+              {items.map((item) => {
                 const color = PLATFORM_COLORS[item.platform] || "#3B82F6";
                 return (
                   <div key={item.id} className="flex items-center gap-2 text-xs font-bold">
@@ -263,12 +309,14 @@ export function FollowerStatsPanel({
 
       {/* Evolution line / area chart */}
       <div className="rounded-xl border-2 border-ink bg-bg p-4 space-y-2">
-        <p className="text-xs font-bold uppercase text-mute">Évolution dans le temps</p>
+        <p className="text-xs font-bold uppercase text-mute">
+          {isPosts ? "Évolution des publications" : "Évolution des abonnés"}
+        </p>
         <svg
           viewBox={`0 0 ${lineW} ${lineH}`}
           className="w-full h-[165px]"
           role="img"
-          aria-label="Courbe d'évolution des abonnés"
+          aria-label={`Courbe d'évolution des ${unitLabel}`}
         >
           {[0, 0.33, 0.66, 1].map((t) => {
             const y = lPad.top + lInnerH * (1 - t);
@@ -287,7 +335,7 @@ export function FollowerStatsPanel({
             );
           })}
 
-          {areaPath && <path d={areaPath} fill="#3B82F6" fillOpacity={0.2} />}
+          {areaPath && <path d={areaPath} fill={accentAreaColor} fillOpacity={0.2} />}
 
           {coords.length >= 2 && (
             <path
@@ -302,7 +350,7 @@ export function FollowerStatsPanel({
 
           {coords.map((c) => (
             <g key={c.date}>
-              <title>{`${formatShortDate(c.date)} : ${c.total.toLocaleString("fr-FR")} abonnés`}</title>
+              <title>{`${formatShortDate(c.date)} : ${c.val.toLocaleString("fr-FR")} ${unitLabel}`}</title>
               <circle
                 cx={c.x}
                 cy={c.y}

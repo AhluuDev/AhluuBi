@@ -19,6 +19,8 @@ export async function GET() {
   const auth = await requireCommunityAccess();
   if ("error" in auth) return auth.error;
 
+  await ensureFollowerSnapshotTable();
+
   const [accounts, posts] = await Promise.all([
     prisma.socialAccount.findMany({
       include: {
@@ -37,6 +39,7 @@ export async function GET() {
   ]);
 
   const totalFollowers = accounts.reduce((acc, a) => acc + a.followersCount, 0);
+  const totalPostsCount = accounts.reduce((acc, a) => acc + a.postsCount, 0);
   const totalViews = posts.reduce((acc, p) => acc + p.views, 0);
   const totalEngagement = posts.reduce((acc, p) => acc + p.likes + p.commentsCount + p.shares, 0);
   const followerStats = await computeFollowerStats(accounts);
@@ -47,6 +50,7 @@ export async function GET() {
     followerStats,
     stats: {
       totalFollowers,
+      totalPostsCount,
       totalViews,
       totalEngagement,
       publishedCount: posts.filter((p) => p.status === "PUBLIE").length,
@@ -76,6 +80,10 @@ const accountSchema = z.object({
     .number({ invalid_type_error: "Nombre d'abonnés requis." })
     .int("Nombre d'abonnés entier requis.")
     .min(0, "Le nombre d'abonnés doit être positif ou nul."),
+  postsCount: z
+    .number({ invalid_type_error: "Nombre de publications requis." })
+    .int("Nombre de publications entier requis.")
+    .min(0, "Le nombre de publications doit être positif ou nul."),
   engagementRate: z.number().min(0).max(100).default(0),
   notes: z.string().max(500).optional(),
 });
@@ -97,13 +105,19 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     if (body.kind === "account") {
+      await ensureFollowerSnapshotTable();
       const rawFollowers =
         body.followersCount === "" || body.followersCount === undefined || body.followersCount === null
           ? undefined
           : Number(body.followersCount);
+      const rawPosts =
+        body.postsCount === "" || body.postsCount === undefined || body.postsCount === null
+          ? undefined
+          : Number(body.postsCount);
       const parsed = accountSchema.safeParse({
         ...body,
         followersCount: Number.isNaN(rawFollowers as number) ? undefined : rawFollowers,
+        postsCount: Number.isNaN(rawPosts as number) ? undefined : rawPosts,
         engagementRate:
           body.engagementRate === "" || body.engagementRate === undefined
             ? 0
@@ -142,6 +156,7 @@ export async function POST(req: NextRequest) {
       }
 
       const followersCount = parsed.data.followersCount;
+      const postsCount = parsed.data.postsCount;
 
       const account = await prisma.socialAccount.create({
         data: {
@@ -150,6 +165,7 @@ export async function POST(req: NextRequest) {
           displayName,
           url: detected?.url || normalizedUrl,
           followersCount,
+          postsCount,
           engagementRate: parsed.data.engagementRate,
           notes: parsed.data.notes || "",
           ownerId: auth.user.id,
@@ -159,7 +175,7 @@ export async function POST(req: NextRequest) {
           _count: { select: { posts: true } },
         },
       });
-      await recordFollowerSnapshot(account.id, account.followersCount).catch((err) => {
+      await recordFollowerSnapshot(account.id, account.followersCount, account.postsCount).catch((err) => {
         console.warn("[socialSnapshots] create snapshot failed", err);
       });
       return NextResponse.json({ account, sync: null }, { status: 201 });
@@ -199,6 +215,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
     if (body.kind === "account" && body.id) {
+      await ensureFollowerSnapshotTable();
       if (body.refreshStats) {
         const existing = await prisma.socialAccount.findUnique({ where: { id: body.id } });
         if (!existing) {
@@ -235,9 +252,13 @@ export async function PATCH(req: NextRequest) {
                 where: { accountId: existing.id },
               });
               if (existingCount === 0) {
-                await recordFollowerSnapshot(existing.id, existing.followersCount);
+                await recordFollowerSnapshot(
+                  existing.id,
+                  existing.followersCount,
+                  existing.postsCount
+                );
               }
-              await recordFollowerSnapshot(existing.id, sync.followersCount!);
+              await recordFollowerSnapshot(existing.id, sync.followersCount!, existing.postsCount);
             })
             .catch((err) => console.warn("[socialSnapshots] refresh snapshot failed", err));
         }
@@ -287,6 +308,13 @@ export async function PATCH(req: NextRequest) {
         }
         data.followersCount = f;
       }
+      if (body.postsCount !== undefined) {
+        const pc = Number(body.postsCount);
+        if (!Number.isInteger(pc) || pc < 0) {
+          return NextResponse.json({ error: "Nombre de publications invalide." }, { status: 400 });
+        }
+        data.postsCount = pc;
+      }
       if (body.engagementRate !== undefined) {
         const er = Number(body.engagementRate);
         if (!Number.isFinite(er) || er < 0 || er > 100) {
@@ -318,16 +346,23 @@ export async function PATCH(req: NextRequest) {
           _count: { select: { posts: true } },
         },
       });
-      if (account.followersCount !== existingBeforeEdit.followersCount) {
+      if (
+        account.followersCount !== existingBeforeEdit.followersCount ||
+        account.postsCount !== existingBeforeEdit.postsCount
+      ) {
         await ensureFollowerSnapshotTable()
           .then(async () => {
             const existingCount = await prisma.socialFollowerSnapshot.count({
               where: { accountId: account.id },
             });
             if (existingCount === 0) {
-              await recordFollowerSnapshot(account.id, existingBeforeEdit.followersCount);
+              await recordFollowerSnapshot(
+                account.id,
+                existingBeforeEdit.followersCount,
+                existingBeforeEdit.postsCount
+              );
             }
-            await recordFollowerSnapshot(account.id, account.followersCount);
+            await recordFollowerSnapshot(account.id, account.followersCount, account.postsCount);
           })
           .catch((err) => console.warn("[socialSnapshots] edit snapshot failed", err));
       }

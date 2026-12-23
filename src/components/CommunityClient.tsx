@@ -30,6 +30,7 @@ interface SocialAccount {
   displayName: string;
   url: string | null;
   followersCount: number;
+  postsCount: number;
   status: string;
   notes: string;
   _count: { posts: number };
@@ -94,6 +95,7 @@ interface CommunityPayload {
   followerStats?: FollowerStatsPayload;
   stats: {
     totalFollowers: number;
+    totalPostsCount?: number;
     totalViews: number;
     totalEngagement: number;
     publishedCount: number;
@@ -106,6 +108,7 @@ const EMPTY_FOLLOWER_STATS: FollowerStatsPayload = {
   breakdown: [],
   history: [],
   totalDelta: null,
+  totalPostsDelta: null,
   topAccount: null,
 };
 
@@ -120,6 +123,7 @@ export function CommunityClient() {
   const [stats, setStats] = useState(
     cached?.stats || {
       totalFollowers: 0,
+      totalPostsCount: 0,
       totalViews: 0,
       totalEngagement: 0,
       publishedCount: 0,
@@ -151,6 +155,7 @@ export function CommunityClient() {
     displayName: "",
     url: "",
     followersCount: "",
+    postsCount: "",
   });
 
   const load = useCallback(async () => {
@@ -201,6 +206,7 @@ export function CommunityClient() {
       displayName: "",
       url: "",
       followersCount: "",
+      postsCount: "",
     });
     setAccountOpen(true);
   }
@@ -213,6 +219,7 @@ export function CommunityClient() {
       displayName: acc.displayName,
       url: acc.url || "",
       followersCount: String(acc.followersCount),
+      postsCount: String(acc.postsCount ?? 0),
     });
     setAccountOpen(true);
   }
@@ -240,6 +247,11 @@ export function CommunityClient() {
         toast("Indiquez un nombre d’abonnés valide (0 ou plus).", "error");
         return;
       }
+      const postsVal = Number(accForm.postsCount);
+      if (accForm.postsCount.trim() === "" || !Number.isInteger(postsVal) || postsVal < 0) {
+        toast("Indiquez un nombre de publications valide (0 ou plus).", "error");
+        return;
+      }
 
       if (editingAccount) {
         const res = await fetch("/api/community", {
@@ -253,6 +265,7 @@ export function CommunityClient() {
             displayName: accForm.displayName,
             url: accForm.url.trim() || null,
             followersCount: followersVal,
+            postsCount: postsVal,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -283,6 +296,7 @@ export function CommunityClient() {
           displayName: accForm.displayName.trim() || undefined,
           url: accForm.url.trim() || null,
           followersCount: followersVal,
+          postsCount: postsVal,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -305,6 +319,7 @@ export function CommunityClient() {
         displayName: "",
         url: "",
         followersCount: "",
+        postsCount: "",
       });
       await load();
     } finally {
@@ -429,8 +444,9 @@ export function CommunityClient() {
           </div>
           <div className="brut-announce !p-4">
             <p className="text-xs font-bold uppercase">Contenus</p>
-            <p className="text-lg font-bold mt-1">
-              {stats.publishedCount} publiés · {stats.scheduledCount} planifiés
+            <p className="text-2xl font-bold mt-1">
+              {(stats.totalPostsCount ?? 0).toLocaleString("fr-FR")}{" "}
+              <span className="text-sm font-semibold">publications</span>
             </p>
           </div>
         </div>
@@ -511,7 +527,7 @@ export function CommunityClient() {
                       <div className="text-right">
                         <p className="text-mute">Publications</p>
                         <p className="font-bold text-base text-acc">
-                          {acc._count.posts.toLocaleString("fr-FR")}
+                          {(acc.postsCount ?? 0).toLocaleString("fr-FR")}
                         </p>
                       </div>
                     </div>
@@ -553,10 +569,11 @@ export function CommunityClient() {
           </div>
         </section>
 
-        {/* Follower statistics */}
+        {/* Follower & publication statistics */}
         <FollowerStatsPanel
           followerStats={followerStats}
           totalFollowers={stats.totalFollowers}
+          totalPosts={stats.totalPostsCount ?? 0}
         />
 
         {/* Editorial calendar */}
@@ -651,8 +668,8 @@ export function CommunityClient() {
         title={editingAccount ? "Modifier le compte social" : "Ajouter un compte social"}
         subtitle={
           editingAccount
-            ? "Mettez à jour l’URL, le nom ou le nombre d’abonnés."
-            : "Collez l’URL du profil et renseignez le nombre d’abonnés."
+            ? "Mettez à jour l’URL, le nom, les abonnés ou les publications."
+            : "Collez l’URL du profil et renseignez le nombre d’abonnés et de publications."
         }
       >
         <form onSubmit={saveAccount} className="space-y-4">
@@ -711,17 +728,31 @@ export function CommunityClient() {
               placeholder="AhluuDev"
             />
           </div>
-          <div>
-            <label className="block text-sm font-bold mb-1">Abonnés *</label>
-            <input
-              required
-              type="number"
-              min={0}
-              className="brut-field"
-              value={accForm.followersCount}
-              onChange={(e) => setAccForm({ ...accForm, followersCount: e.target.value })}
-              placeholder="Ex. 7, 150, 1200..."
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-bold mb-1">Abonnés *</label>
+              <input
+                required
+                type="number"
+                min={0}
+                className="brut-field"
+                value={accForm.followersCount}
+                onChange={(e) => setAccForm({ ...accForm, followersCount: e.target.value })}
+                placeholder="Ex. 7, 150..."
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-bold mb-1">Publications *</label>
+              <input
+                required
+                type="number"
+                min={0}
+                className="brut-field"
+                value={accForm.postsCount}
+                onChange={(e) => setAccForm({ ...accForm, postsCount: e.target.value })}
+                placeholder="Ex. 0, 12..."
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
