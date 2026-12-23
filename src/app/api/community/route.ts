@@ -72,7 +72,10 @@ const accountSchema = z.object({
   handle: z.string().max(80).optional(),
   displayName: z.string().max(80).optional(),
   url: z.string().nullable().optional(),
-  followersCount: z.number().int().min(0).nullable().optional(),
+  followersCount: z
+    .number({ invalid_type_error: "Nombre d'abonnés requis." })
+    .int("Nombre d'abonnés entier requis.")
+    .min(0, "Le nombre d'abonnés doit être positif ou nul."),
   engagementRate: z.number().min(0).max(100).default(0),
   notes: z.string().max(500).optional(),
 });
@@ -95,14 +98,12 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     if (body.kind === "account") {
       const rawFollowers =
-        body.followersCount === "" || body.followersCount === undefined
-          ? null
-          : body.followersCount === null
-          ? null
+        body.followersCount === "" || body.followersCount === undefined || body.followersCount === null
+          ? undefined
           : Number(body.followersCount);
       const parsed = accountSchema.safeParse({
         ...body,
-        followersCount: Number.isNaN(rawFollowers as number) ? null : rawFollowers,
+        followersCount: Number.isNaN(rawFollowers as number) ? undefined : rawFollowers,
         engagementRate:
           body.engagementRate === "" || body.engagementRate === undefined
             ? 0
@@ -119,23 +120,12 @@ export async function POST(req: NextRequest) {
       }
 
       const detected = normalizedUrl ? parseSocialUrl(normalizedUrl) : null;
-      let sync: SocialSyncResult | null = null;
-      if (normalizedUrl && parsed.data.followersCount === null) {
-        sync = await fetchSocialAccountStats(normalizedUrl);
-      }
-
-      const platform = parsed.data.platform || detected?.platform || sync?.platform;
-      const handle = (
-        parsed.data.handle?.trim() ||
-        sync?.handle ||
-        detected?.handle ||
-        ""
-      ).trim();
-      const userDisplayName = parsed.data.displayName?.trim() || "";
+      const platform = parsed.data.platform || detected?.platform;
+      const handle = (parsed.data.handle?.trim() || detected?.handle || "").trim();
       const displayName = (
-        userDisplayName && userDisplayName !== detected?.displayName
-          ? userDisplayName
-          : sync?.displayName || userDisplayName || detected?.displayName || ""
+        parsed.data.displayName?.trim() ||
+        detected?.displayName ||
+        ""
       ).trim();
 
       if (!platform) {
@@ -151,12 +141,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const followersCount =
-        parsed.data.followersCount !== null && parsed.data.followersCount !== undefined
-          ? parsed.data.followersCount
-          : sync?.synced && typeof sync.followersCount === "number"
-          ? sync.followersCount
-          : 0;
+      const followersCount = parsed.data.followersCount;
 
       const account = await prisma.socialAccount.create({
         data: {
@@ -177,7 +162,7 @@ export async function POST(req: NextRequest) {
       await recordFollowerSnapshot(account.id, account.followersCount).catch((err) => {
         console.warn("[socialSnapshots] create snapshot failed", err);
       });
-      return NextResponse.json({ account, sync }, { status: 201 });
+      return NextResponse.json({ account, sync: null }, { status: 201 });
     }
 
     const parsed = postSchema.safeParse({ ...body, kind: "post" });

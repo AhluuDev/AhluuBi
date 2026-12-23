@@ -235,8 +235,11 @@ export function CommunityClient() {
     e.preventDefault();
     setSavingAccount(true);
     try {
-      const followersVal =
-        accForm.followersCount.trim() === "" ? null : Number(accForm.followersCount);
+      const followersVal = Number(accForm.followersCount);
+      if (accForm.followersCount.trim() === "" || !Number.isInteger(followersVal) || followersVal < 0) {
+        toast("Indiquez un nombre d’abonnés valide (0 ou plus).", "error");
+        return;
+      }
 
       if (editingAccount) {
         const res = await fetch("/api/community", {
@@ -249,7 +252,7 @@ export function CommunityClient() {
             handle: accForm.handle,
             displayName: accForm.displayName,
             url: accForm.url.trim() || null,
-            followersCount: followersVal ?? 0,
+            followersCount: followersVal,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -292,8 +295,6 @@ export function CommunityClient() {
         toast(
           `Compte ajouté — ${data.account.followersCount.toLocaleString("fr-FR")} abonnés récupérés (${data.sync.source}).`
         );
-      } else if (data.sync?.reason && followersVal === null) {
-        toast(`Compte ajouté. ${data.sync.reason}`);
       } else {
         toast("Compte réseau social ajouté !");
       }
@@ -651,7 +652,7 @@ export function CommunityClient() {
         subtitle={
           editingAccount
             ? "Mettez à jour l’URL, le nom ou le nombre d’abonnés."
-            : "Collez l’URL du profil et indiquez le nombre d’abonnés (ou laissez vide pour auto-sync GitHub / YouTube)."
+            : "Collez l’URL du profil et renseignez le nombre d’abonnés."
         }
       >
         <form onSubmit={saveAccount} className="space-y-4">
@@ -711,10 +712,9 @@ export function CommunityClient() {
             />
           </div>
           <div>
-            <label className="block text-sm font-bold mb-1">
-              Abonnés {!editingAccount && <span className="text-mute font-normal">(optionnel)</span>}
-            </label>
+            <label className="block text-sm font-bold mb-1">Abonnés *</label>
             <input
+              required
               type="number"
               min={0}
               className="brut-field"
