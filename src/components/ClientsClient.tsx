@@ -2,11 +2,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Briefcase, Mail, Phone, Building2, FileText } from "lucide-react";
+import { Plus, Search, Briefcase, Mail, Phone, Building2, FileText, Pencil, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { CardGridSkeleton, Modal } from "@/components/Brand";
-import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
+import { getCached, invalidateCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { CLIENT_STATUS_LABELS, formatFullDate } from "@/lib/utils";
 
 interface ClientSummary {
@@ -15,8 +15,10 @@ interface ClientSummary {
   company: string;
   email: string | null;
   phone: string | null;
+  address?: string;
   status: string;
   needs: string;
+  notes?: string;
   assignedTo: { fullName: string } | null;
   projects: { id: string; name: string }[];
   _count: { interactions: number; documents: number; projects: number };
@@ -40,7 +42,20 @@ export function ClientsClient() {
   const [denied, setDenied] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", company: "", email: "", phone: "", status: "PROSPECT", needs: "", notes: "" });
+  const [editingClient, setEditingClient] = useState<ClientSummary | null>(null);
+  const [clientToDelete, setClientToDelete] = useState<ClientSummary | null>(null);
+  const [savingClient, setSavingClient] = useState(false);
+  const [deletingClient, setDeletingClient] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    company: "",
+    email: "",
+    phone: "",
+    address: "",
+    status: "PROSPECT",
+    needs: "",
+    notes: "",
+  });
 
   const [selected, setSelected] = useState<ClientDetail | null>(null);
   const [interactionType, setInteractionType] = useState("APPEL");
@@ -92,22 +107,114 @@ export function ClientsClient() {
     }
   }
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/clients", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+  function openCreate() {
+    setEditingClient(null);
+    setForm({
+      name: "",
+      company: "",
+      email: "",
+      phone: "",
+      address: "",
+      status: "PROSPECT",
+      needs: "",
+      notes: "",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      toast(data.error || "Erreur.", "error");
-      return;
+    setCreateOpen(true);
+  }
+
+  function openEdit(c: ClientSummary) {
+    setEditingClient(c);
+    setForm({
+      name: c.name,
+      company: c.company || "",
+      email: c.email || "",
+      phone: c.phone || "",
+      address: c.address || "",
+      status: c.status,
+      needs: c.needs || "",
+      notes: c.notes || "",
+    });
+    setCreateOpen(true);
+  }
+
+  async function handleSaveClient(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingClient(true);
+    try {
+      if (editingClient) {
+        const res = await fetch(`/api/clients/${editingClient.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(form),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast(data.error || "Modification impossible.", "error");
+          return;
+        }
+        invalidateCached("clients:");
+        toast("Fiche client mise à jour !");
+        setCreateOpen(false);
+        const editedId = editingClient.id;
+        setEditingClient(null);
+        await load();
+        if (selected?.id === editedId) {
+          await openDetail(editedId);
+        }
+        return;
+      }
+
+      const res = await fetch("/api/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Erreur.", "error");
+        return;
+      }
+      invalidateCached("clients:");
+      toast("Fiche client créée !");
+      setCreateOpen(false);
+      setForm({
+        name: "",
+        company: "",
+        email: "",
+        phone: "",
+        address: "",
+        status: "PROSPECT",
+        needs: "",
+        notes: "",
+      });
+      await load();
+    } finally {
+      setSavingClient(false);
     }
-    toast("Fiche client créée !");
-    setCreateOpen(false);
-    setForm({ name: "", company: "", email: "", phone: "", status: "PROSPECT", needs: "", notes: "" });
-    load();
+  }
+
+  async function handleDeleteClient() {
+    if (!clientToDelete) return;
+    setDeletingClient(true);
+    try {
+      const res = await fetch(`/api/clients/${encodeURIComponent(clientToDelete.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Suppression impossible.", "error");
+        return;
+      }
+      invalidateCached("clients:");
+      toast("Fiche client supprimée.");
+      if (selected?.id === clientToDelete.id) {
+        setSelected(null);
+      }
+      setClientToDelete(null);
+      await load();
+    } finally {
+      setDeletingClient(false);
+    }
   }
 
   async function addInteraction(e: React.FormEvent) {
@@ -182,7 +289,7 @@ export function ClientsClient() {
               Suivi CRM des prospects, clients actifs, échanges, projets et devis/factures.
             </p>
           </div>
-          <button type="button" onClick={() => setCreateOpen(true)} className="brut-btn">
+          <button type="button" onClick={openCreate} className="brut-btn">
             <Plus size={18} /> Nouveau client
           </button>
         </div>
@@ -219,7 +326,7 @@ export function ClientsClient() {
               onClick={() => openDetail(c.id)}
               className="brut-card p-5 cursor-pointer space-y-3 hover:-translate-x-0.5 hover:-translate-y-0.5 transition-transform"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span
                   className={`brut-tag text-[11px] ${
                     c.status === "ACTIF" ? "bg-yel" : c.status === "PROSPECT" ? "brut-tag-dev" : "bg-bg"
@@ -227,11 +334,38 @@ export function ClientsClient() {
                 >
                   {CLIENT_STATUS_LABELS[c.status] || c.status}
                 </span>
-                <span className="text-xs text-mute font-semibold">{c._count.projects} projet(s)</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEdit(c);
+                    }}
+                    aria-label="Modifier le client"
+                    title="Modifier le client"
+                    className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-yel transition-colors"
+                  >
+                    <Pencil size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setClientToDelete(c);
+                    }}
+                    aria-label="Supprimer le client"
+                    title="Supprimer le client"
+                    className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi transition-colors"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               </div>
               <div>
                 <h2 className="text-lg font-bold">{c.company || c.name}</h2>
-                <p className="text-xs text-mute font-medium">{c.name}</p>
+                <p className="text-xs text-mute font-medium">
+                  {c.name} · {c._count.projects} projet(s)
+                </p>
               </div>
               {c.needs && <p className="text-sm text-mute line-clamp-2">{c.needs}</p>}
               <div className="pt-2 border-t border-line flex items-center justify-between text-xs text-mute">
@@ -243,9 +377,17 @@ export function ClientsClient() {
         </div>
       </div>
 
-      {/* Create Client Modal */}
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Nouvelle fiche client">
-        <form onSubmit={handleCreate} className="space-y-4">
+      {/* Create / Edit Client Modal */}
+      <Modal
+        open={createOpen}
+        onClose={() => {
+          if (savingClient) return;
+          setCreateOpen(false);
+          setEditingClient(null);
+        }}
+        title={editingClient ? "Modifier la fiche client" : "Nouvelle fiche client"}
+      >
+        <form onSubmit={handleSaveClient} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-bold mb-1">Nom du contact *</label>
@@ -266,23 +408,77 @@ export function ClientsClient() {
               <input className="brut-field" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
             </div>
           </div>
-          <div>
-            <label className="block text-sm font-bold mb-1">Statut</label>
-            <select className="brut-field" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-              {Object.entries(CLIENT_STATUS_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>{v}</option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-bold mb-1">Statut</label>
+              <select className="brut-field" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                {Object.entries(CLIENT_STATUS_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>{v}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-bold mb-1">Adresse</label>
+              <input className="brut-field" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </div>
           </div>
           <div>
             <label className="block text-sm font-bold mb-1">Demandes & besoins</label>
             <textarea rows={2} className="brut-field !py-2" value={form.needs} onChange={(e) => setForm({ ...form, needs: e.target.value })} />
           </div>
+          <div>
+            <label className="block text-sm font-bold mb-1">Notes internes</label>
+            <textarea rows={2} className="brut-field !py-2" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="brut-btn brut-btn-sec">Annuler</button>
-            <button type="submit" className="brut-btn">Créer</button>
+            <button
+              type="button"
+              disabled={savingClient}
+              onClick={() => {
+                setCreateOpen(false);
+                setEditingClient(null);
+              }}
+              className="brut-btn brut-btn-sec"
+            >
+              Annuler
+            </button>
+            <button type="submit" disabled={savingClient} className="brut-btn">
+              {savingClient ? "Enregistrement..." : editingClient ? "Enregistrer" : "Créer"}
+            </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        open={!!clientToDelete}
+        onClose={() => !deletingClient && setClientToDelete(null)}
+        title="Supprimer ce client ?"
+        subtitle={
+          clientToDelete
+            ? `« ${clientToDelete.company || clientToDelete.name} » ainsi que ses échanges et documents commerciaux seront supprimés définitivement. Les projets liés seront conservés.`
+            : undefined
+        }
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={deletingClient}
+            onClick={() => setClientToDelete(null)}
+            className="brut-btn brut-btn-sec"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={deletingClient}
+            onClick={handleDeleteClient}
+            className="brut-btn brut-btn-danger"
+          >
+            <Trash2 size={15} />
+            {deletingClient ? "Suppression..." : "Supprimer"}
+          </button>
+        </div>
       </Modal>
 
       {/* Client Detail Modal */}
@@ -301,15 +497,31 @@ export function ClientsClient() {
                 {selected.phone && <span className="inline-flex items-center gap-1"><Phone size={13} /> {selected.phone}</span>}
                 {selected.company && <span className="inline-flex items-center gap-1"><Building2 size={13} /> {selected.company}</span>}
               </div>
-              <select
-                value={selected.status}
-                onChange={(e) => updateStatus(e.target.value)}
-                className="brut-field !w-auto !min-h-[36px] !text-xs font-bold"
-              >
-                {Object.entries(CLIENT_STATUS_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>{v}</option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  value={selected.status}
+                  onChange={(e) => updateStatus(e.target.value)}
+                  className="brut-field !w-auto !min-h-[36px] !text-xs font-bold"
+                >
+                  {Object.entries(CLIENT_STATUS_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => openEdit(selected)}
+                  className="brut-btn brut-btn-sec brut-btn-sm"
+                >
+                  <Pencil size={13} /> Modifier
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClientToDelete(selected)}
+                  className="brut-btn brut-btn-danger brut-btn-sm"
+                >
+                  <Trash2 size={13} /> Supprimer
+                </button>
+              </div>
             </div>
 
             {selected.needs && (

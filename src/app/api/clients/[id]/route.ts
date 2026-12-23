@@ -78,13 +78,23 @@ export async function PATCH(
       return NextResponse.json({ document: doc });
     }
 
+    if (body.name !== undefined && !String(body.name).trim()) {
+      return NextResponse.json({ error: "Le nom du contact est requis." }, { status: 400 });
+    }
+    if (
+      body.status !== undefined &&
+      !["PROSPECT", "ACTIF", "ANCIEN"].includes(String(body.status))
+    ) {
+      return NextResponse.json({ error: "Statut invalide." }, { status: 400 });
+    }
+
     const client = await prisma.client.update({
       where: { id },
       data: {
         ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
         ...(body.company !== undefined ? { company: String(body.company).trim() } : {}),
-        ...(body.email !== undefined ? { email: body.email || null } : {}),
-        ...(body.phone !== undefined ? { phone: body.phone || null } : {}),
+        ...(body.email !== undefined ? { email: body.email ? String(body.email).trim() : null } : {}),
+        ...(body.phone !== undefined ? { phone: body.phone ? String(body.phone).trim() : null } : {}),
         ...(body.address !== undefined ? { address: String(body.address) } : {}),
         ...(body.status !== undefined ? { status: body.status } : {}),
         ...(body.needs !== undefined ? { needs: String(body.needs) } : {}),
@@ -105,6 +115,16 @@ export async function DELETE(
   const auth = await requireClientAccess();
   if ("error" in auth) return auth.error;
   const { id } = await context.params;
-  await prisma.client.delete({ where: { id } });
-  return NextResponse.json({ ok: true });
+
+  try {
+    const existing = await prisma.client.findUnique({ where: { id } });
+    if (!existing) {
+      return NextResponse.json({ error: "Client introuvable." }, { status: 404 });
+    }
+    await prisma.client.delete({ where: { id } });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
 }
