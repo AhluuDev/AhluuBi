@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Pencil,
   Trash2,
-  TrendingUp,
   Check,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -34,44 +33,6 @@ interface SocialAccount {
   status: string;
   notes: string;
   _count: { posts: number };
-}
-
-const AUDIENCE_TIERS = [
-  { max: 100, label: "Démarrage", badge: "bg-bg text-ink", bar: "bg-ink" },
-  { max: 500, label: "En lancement", badge: "bg-yel text-ink", bar: "bg-yel" },
-  { max: 1_000, label: "En croissance", badge: "bg-[#DFF8EC] text-ink", bar: "bg-[#22C55E]" },
-  { max: 5_000, label: "Solide", badge: "bg-tint text-ink", bar: "bg-acc" },
-  { max: 10_000, label: "Populaire", badge: "bg-[#FFE6CC] text-ink", bar: "bg-[#FF6B2C]" },
-  { max: 50_000, label: "Forte audience", badge: "bg-[#FFD6E5] text-ink", bar: "bg-[#EC4899]" },
-  { max: 100_000, label: "Grand public", badge: "bg-[#E9D5FF] text-ink", bar: "bg-[#8B5CF6]" },
-  { max: 1_000_000, label: "Très suivi", badge: "bg-[#DBEAFE] text-ink", bar: "bg-[#2563EB]" },
-];
-
-function formatCap(n: number): string {
-  if (n >= 1_000_000) return `${n / 1_000_000} M`;
-  if (n >= 1_000) return `${n / 1_000} K`;
-  return n.toLocaleString("fr-FR");
-}
-
-function getAudienceTier(followers: number) {
-  const tier = AUDIENCE_TIERS.find((t) => followers < t.max);
-  if (!tier) {
-    return {
-      label: "Majeur",
-      badge: "bg-[#FF6B2C] text-white",
-      bar: "bg-[#FF6B2C]",
-      nextCap: null as number | null,
-      pct: 100,
-    };
-  }
-  const pct = Math.min(100, Math.max(followers > 0 ? 4 : 0, Math.round((followers / tier.max) * 100)));
-  return {
-    label: tier.label,
-    badge: tier.badge,
-    bar: tier.bar,
-    nextCap: tier.max,
-    pct,
-  };
 }
 
 interface SocialPost {
@@ -458,7 +419,6 @@ export function CommunityClient() {
             {accounts.map((acc) => {
               const autoSync = isPlatformAutoSyncSupported(acc.platform);
               const isRefreshing = refreshingId === acc.id;
-              const tier = getAudienceTier(acc.followersCount);
               return (
                 <div key={acc.id} className="brut-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -516,41 +476,18 @@ export function CommunityClient() {
                     <h3 className="font-bold text-lg">{acc.displayName}</h3>
                     <p className="text-xs text-mute font-semibold">{acc.handle}</p>
                   </div>
-                  <div className="pt-2 border-t border-line space-y-2.5 text-xs">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <p className="text-mute">Abonnés</p>
-                        <p className="font-bold text-base">
-                          {acc.followersCount.toLocaleString("fr-FR")}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-mute">Publications</p>
-                        <p className="font-bold text-base text-acc">
-                          {(acc.postsCount ?? 0).toLocaleString("fr-FR")}
-                        </p>
-                      </div>
+                  <div className="pt-2 border-t border-line grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <p className="text-mute">Abonnés</p>
+                      <p className="font-bold text-base">
+                        {acc.followersCount.toLocaleString("fr-FR")}
+                      </p>
                     </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border-2 border-ink ${tier.badge}`}
-                        >
-                          <TrendingUp size={11} />
-                          {tier.label}
-                        </span>
-                        <span className="text-[11px] font-semibold text-mute">
-                          {tier.nextCap
-                            ? `Cap ${formatCap(tier.nextCap)}`
-                            : "Cap 1 M+ atteint"}
-                        </span>
-                      </div>
-                      <div className="h-2.5 rounded-full border-2 border-ink bg-bg overflow-hidden">
-                        <div
-                          className={`h-full transition-[width] duration-300 ${tier.bar}`}
-                          style={{ width: `${tier.pct}%` }}
-                        />
-                      </div>
+                    <div className="text-right">
+                      <p className="text-mute">Publications</p>
+                      <p className="font-bold text-base text-acc">
+                        {(acc.postsCount ?? 0).toLocaleString("fr-FR")}
+                      </p>
                     </div>
                   </div>
                   {!autoSync && (
