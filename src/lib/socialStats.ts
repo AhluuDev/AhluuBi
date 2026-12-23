@@ -84,7 +84,8 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/gi, ">");
 }
 
-function extractMetaContent(html: string, names: string[]): string | null {
+function extractAllMetaContents(html: string, names: string[]): string[] {
+  const results: string[] = [];
   for (const name of names) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const re1 = new RegExp(
@@ -96,9 +97,16 @@ function extractMetaContent(html: string, names: string[]): string | null {
       "i"
     );
     const m = html.match(re1) || html.match(re2);
-    if (m?.[1]) return decodeHtmlEntities(m[1]).trim();
+    if (m?.[1]) {
+      const decoded = decodeHtmlEntities(m[1]).trim();
+      if (decoded) results.push(decoded);
+    }
   }
-  return null;
+  return results;
+}
+
+function extractMetaContent(html: string, names: string[]): string | null {
+  return extractAllMetaContents(html, names)[0] || null;
 }
 
 export function normalizeSocialUrl(raw: string): string | null {
@@ -556,9 +564,9 @@ async function readHeadHtml(res: Response, maxBytes = 262_144): Promise<string> 
 function extractFollowersFromOpenGraph(
   parsed: ParsedSocialUrl,
   html: string
-): { displayName: string; followersCount: number | null; hasOgDesc: boolean } {
+): { displayName: string; followersCount: number | null; hasOgDesc: boolean; sampleDesc: string } {
   const ogTitle = extractMetaContent(html, ["og:title", "twitter:title"]);
-  const ogDesc = extractMetaContent(html, ["og:description", "description", "twitter:description"]);
+  const descs = extractAllMetaContents(html, ["og:description", "description", "twitter:description"]);
 
   let displayName = parsed.displayName;
   if (ogTitle) {
@@ -576,27 +584,80 @@ function extractFollowersFromOpenGraph(
     }
   }
 
-  if (ogDesc) {
-    const normalizedDesc = ogDesc.replace(/[\u200e\u200f\u2066-\u2069\u00a0\u202f]/g, " ");
-    const patterns = [
-      /(\d+(?:[.,\s]\d+)*\s*(?:thousand|million|billion|K|M|B|Md)?)\s+followers?\b/i,
-      /(\d+(?:[.,\s]\d+)*\s*(?:thousand|million|billion|K|M|B|Md)?)\s+abonn[eé]s?\b/i,
-    ];
+  const patterns = [
+    /(\d+(?:[.,\s]\d+)*\s*(?:thousand|million|billion|K|M|B|Md)?)\s+followers?\b/i,
+    /(\d+(?:[.,\s]\d+)*\s*(?:thousand|million|billion|K|M|B|Md)?)\s+abonn[eé]s?\b/i,
+    /(\d+(?:[.,\s]\d+)*\s*(?:thousand|million|billion|K|M|B|Md)?)\s+seguidores\b/i,
+  ];
+
+  for (const desc of descs) {
+    const normalizedDesc = desc.replace(/[\u200e\u200f\u2066-\u2069\u00a0\u202f]/g, " ");
     for (const re of patterns) {
       const m = normalizedDesc.match(re);
       if (m?.[1]) {
         const count = parseCompactCount(m[1]);
         if (count !== null) {
-          return { displayName, followersCount: count, hasOgDesc: true };
+          return { displayName, followersCount: count, hasOgDesc: true, sampleDesc: "" };
         }
       }
     }
   }
 
-  return { displayName, followersCount: null, hasOgDesc: !!ogDesc };
+  return {
+    displayName,
+    followersCount: null,
+    hasOgDesc: descs.length > 0,
+    sampleDesc: (descs[0] || "").slice(0, 160),
+  };
+}
+
+async function fetchInstagramGraphApi(parsed: ParsedSocialUrl): Promise<SocialSyncResult | null> {
+  const token = process.env.INSTAGRAM_ACCESS_TOKEN;
+  const businessId = process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID;
+  if (!token || !businessId) return null;
+
+  try {
+    const username = parsed.lookupKey.replace(/[^a-zA-Z0-9._]/g, "");
+    if (!username) return null;
+    const fields = `business_discovery.username(${username}){followers_count,name}`;
+    const apiUrl = new URL(`https://graph.facebook.com/v21.0/${encodeURIComponent(businessId)}`);
+    apiUrl.searchParams.set("fields", fields);
+    apiUrl.searchParams.set("access_token", token);
+
+    const res = await fetch(apiUrl.toString(), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) {
+      console.warn("[socialStats] Meta Graph API non-OK", { status: res.status, username });
+      return null;
+    }
+    const data = (await res.json()) as {
+      business_discovery?: { followers_count?: number; name?: string };
+    };
+    const count = data.business_discovery?.followers_count;
+    if (typeof count === "number") {
+      return {
+        synced: true,
+        platform: "INSTAGRAM",
+        handle: parsed.handle,
+        displayName: data.business_discovery?.name?.trim() || parsed.displayName,
+        followersCount: count,
+        source: "Meta Graph API",
+      };
+    }
+  } catch (err) {
+    console.warn("[socialStats] Meta Graph API error", err instanceof Error ? err.name : err);
+  }
+  return null;
 }
 
 async function fetchOpenGraphStats(parsed: ParsedSocialUrl): Promise<SocialSyncResult> {
+  if (parsed.platform === "INSTAGRAM") {
+    const apiResult = await fetchInstagramGraphApi(parsed);
+    if (apiResult) return apiResult;
+  }
+
   const userAgents = [OG_USER_AGENT, "Mozilla/5.0"];
   let lastDisplayName = parsed.displayName;
   let lastDetail = "";
@@ -662,6 +723,7 @@ async function fetchOpenGraphStats(parsed: ParsedSocialUrl): Promise<SocialSyncR
         finalHost,
         headBytes: html.length,
         hasOgDesc: extracted.hasOgDesc,
+        sampleDesc: extracted.sampleDesc,
         ua: ua.slice(0, 20),
       });
     } catch (err) {
