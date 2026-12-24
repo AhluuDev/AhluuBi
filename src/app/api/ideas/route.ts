@@ -251,25 +251,9 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const validCategories = ["DEVELOPPEMENT", "AUDIOVISUEL", "CLIENT", "INTERNE"] as const;
       const projCategory =
-        category && validCategories.includes(category)
-          ? category
-          : idea.pole?.slug === "audiovisuel"
-          ? "AUDIOVISUEL"
-          : "DEVELOPPEMENT";
-      const projLeadId = leadId?.trim() || idea.authorId;
-      const leadUser = await prisma.user.findUnique({
-        where: { id: projLeadId },
-        select: { id: true, fullName: true, status: true },
-      });
-      if (!leadUser || leadUser.status !== "ACTIF") {
-        return NextResponse.json(
-          { error: "Le responsable sélectionné est introuvable ou inactif." },
-          { status: 400 }
-        );
-      }
-
+        category || (idea.pole?.slug === "audiovisuel" ? "AUDIOVISUEL" : "DEVELOPPEMENT");
+      const projLeadId = leadId || idea.authorId;
       const slug = `${slugify(idea.title) || "projet"}-${Date.now().toString(36)}`;
       const leadRole =
         projCategory === "DEVELOPPEMENT"
@@ -277,12 +261,6 @@ export async function PATCH(req: NextRequest) {
           : projCategory === "AUDIOVISUEL"
           ? "CHEF_VIDEO"
           : "RESPONSABLE";
-      const leadRoleLabel =
-        leadRole === "SCRUM_MASTER"
-          ? "Scrum Master"
-          : leadRole === "CHEF_VIDEO"
-          ? "Chef de vidéo"
-          : "Responsable";
       const parsedAtt = parseIdeaAttachment(idea.attachment);
       const projectDescription =
         idea.description ||
@@ -350,22 +328,9 @@ export async function PATCH(req: NextRequest) {
         userId: idea.authorId,
         type: "IDEA_VALIDATED",
         title: "Idée transformée en projet !",
-        content:
-          projLeadId === idea.authorId
-            ? `Votre idée « ${idea.title} » est devenue un projet actif. Vous en êtes ${leadRoleLabel}.`
-            : `Votre idée « ${idea.title} » est devenue un projet actif (${leadRoleLabel} : ${leadUser.fullName}).`,
+        content: `Votre idée « ${idea.title} » est devenue un projet actif.`,
         linkUrl: `/projects/${project.id}`,
       });
-
-      if (projLeadId !== idea.authorId && projLeadId !== auth.user.id) {
-        await createNotification({
-          userId: projLeadId,
-          type: "PROJECT_INVITE",
-          title: `Vous êtes ${leadRoleLabel}`,
-          content: `${auth.user.fullName} vous a désigné ${leadRoleLabel} du projet « ${project.name} » issu de la boîte à idées.`,
-          linkUrl: `/projects/${project.id}`,
-        });
-      }
 
       return NextResponse.json({ project });
     }

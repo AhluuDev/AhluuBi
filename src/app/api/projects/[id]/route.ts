@@ -393,6 +393,23 @@ export async function PATCH(
         create: { projectId: id, userId: parsed.data.leadId, projectRole: leadRole },
         update: { projectRole: leadRole },
       });
+      const ch = await prisma.channel.findUnique({ where: { projectId: id } });
+      if (ch) {
+        await prisma.channelMember.upsert({
+          where: { channelId_userId: { channelId: ch.id, userId: parsed.data.leadId } },
+          create: { channelId: ch.id, userId: parsed.data.leadId },
+          update: {},
+        });
+      }
+      if (parsed.data.leadId !== access.project.leadId && parsed.data.leadId !== auth.user.id) {
+        await createNotification({
+          userId: parsed.data.leadId,
+          type: "PROJECT_INVITE",
+          title: "Responsabilité d’un projet",
+          content: `${auth.user.fullName} vous a désigné responsable du projet « ${access.project.name} ».`,
+          linkUrl: `/projects/${id}`,
+        });
+      }
     }
 
     const updated = await prisma.project.update({ where: { id }, data: updateData });

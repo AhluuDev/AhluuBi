@@ -66,13 +66,6 @@ export default function IdeasPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [ideaToDelete, setIdeaToDelete] = useState<IdeaItem | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [ideaToTransform, setIdeaToTransform] = useState<IdeaItem | null>(null);
-  const [transformCategory, setTransformCategory] = useState<
-    "DEVELOPPEMENT" | "AUDIOVISUEL" | "CLIENT" | "INTERNE"
-  >("DEVELOPPEMENT");
-  const [transformLeadId, setTransformLeadId] = useState("");
-  const [transforming, setTransforming] = useState(false);
-  const [members, setMembers] = useState<{ id: string; fullName: string; pseudo: string }[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadIdeas = useCallback(async () => {
@@ -145,6 +138,10 @@ export default function IdeasPage() {
       body: JSON.stringify({ ideaId, ...body }),
     });
     if (res.ok) {
+      if (body.transformToProject) {
+        invalidateCached("ideas:");
+        invalidateCached("projects");
+      }
       toast(msg);
       loadIdeas();
     } else {
@@ -262,50 +259,6 @@ export default function IdeasPage() {
       await loadIdeas();
     } finally {
       setSaving(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!ideaToTransform) return;
-    fetch("/api/members")
-      .then((r) => (r.ok ? r.json() : { members: [] }))
-      .then((d) => setMembers(d.members || []))
-      .catch(() => setMembers([]));
-  }, [ideaToTransform]);
-
-  function openTransformModal(idea: IdeaItem) {
-    setIdeaToTransform(idea);
-    setTransformCategory(idea.pole?.slug === "audiovisuel" ? "AUDIOVISUEL" : "DEVELOPPEMENT");
-    setTransformLeadId(idea.author.id);
-  }
-
-  async function handleConfirmTransform(e: React.FormEvent) {
-    e.preventDefault();
-    if (!ideaToTransform || transforming) return;
-    setTransforming(true);
-    try {
-      const res = await fetch("/api/ideas", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ideaId: ideaToTransform.id,
-          transformToProject: true,
-          category: transformCategory,
-          leadId: transformLeadId || ideaToTransform.author.id,
-        }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast(d.error || "Transformation impossible.", "error");
-        return;
-      }
-      invalidateCached("ideas:");
-      invalidateCached("projects");
-      toast("Idée transformée en projet !");
-      setIdeaToTransform(null);
-      await loadIdeas();
-    } finally {
-      setTransforming(false);
     }
   }
 
@@ -479,7 +432,13 @@ export default function IdeasPage() {
                           {idea.status !== "REFUSEE" && (
                             <button
                               type="button"
-                              onClick={() => openTransformModal(idea)}
+                              onClick={() =>
+                                handleAction(
+                                  idea.id,
+                                  { transformToProject: true },
+                                  "Idée transformée en projet !"
+                                )
+                              }
                               className="brut-btn brut-btn-sm"
                             >
                               <Rocket size={14} /> Transformer en projet
@@ -678,93 +637,6 @@ export default function IdeasPage() {
             {deleting ? "Suppression..." : "Supprimer"}
           </button>
         </div>
-      </Modal>
-
-      <Modal
-        open={!!ideaToTransform}
-        onClose={() => !transforming && setIdeaToTransform(null)}
-        title="Transformer en projet"
-        subtitle={
-          ideaToTransform
-            ? `Choisissez la catégorie et le responsable pour « ${ideaToTransform.title} ».`
-            : undefined
-        }
-      >
-        {ideaToTransform && (
-          <form onSubmit={handleConfirmTransform} className="space-y-4">
-            <div>
-              <label htmlFor="transform-category" className="block text-sm font-bold mb-1">
-                Catégorie du projet *
-              </label>
-              <select
-                id="transform-category"
-                className="brut-field"
-                value={transformCategory}
-                onChange={(e) =>
-                  setTransformCategory(
-                    e.target.value as "DEVELOPPEMENT" | "AUDIOVISUEL" | "CLIENT" | "INTERNE"
-                  )
-                }
-              >
-                <option value="DEVELOPPEMENT">Développement (Scrum Master)</option>
-                <option value="AUDIOVISUEL">Audiovisuel (Chef de vidéo)</option>
-                <option value="CLIENT">Client (Responsable)</option>
-                <option value="INTERNE">Interne (Responsable)</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="transform-lead" className="block text-sm font-bold mb-1">
-                {transformCategory === "DEVELOPPEMENT"
-                  ? "Scrum Master *"
-                  : transformCategory === "AUDIOVISUEL"
-                  ? "Chef de vidéo *"
-                  : "Responsable du projet *"}
-              </label>
-              <select
-                id="transform-lead"
-                required
-                className="brut-field"
-                value={transformLeadId}
-                onChange={(e) => setTransformLeadId(e.target.value)}
-              >
-                {!members.some((m) => m.id === ideaToTransform.author.id) && (
-                  <option value={ideaToTransform.author.id}>
-                    {ideaToTransform.author.fullName} (@{ideaToTransform.author.pseudo}) — auteur
-                  </option>
-                )}
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.fullName} (@{m.pseudo})
-                    {m.id === ideaToTransform.author.id ? " — auteur" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {ideaToTransform.attachment && (
-              <div className="p-3 rounded-xl border-2 border-ink bg-yel/40 text-xs font-semibold flex items-center gap-2">
-                <FileText size={14} className="shrink-0" />
-                <span>
-                  Le fichier joint <b>{ideaToTransform.attachment.name}</b> sera automatiquement ajouté
-                  aux ressources du projet.
-                </span>
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={transforming}
-                onClick={() => setIdeaToTransform(null)}
-                className="brut-btn brut-btn-sec"
-              >
-                Annuler
-              </button>
-              <button type="submit" disabled={transforming} className="brut-btn">
-                <Rocket size={15} />
-                {transforming ? "Création..." : "Créer le projet"}
-              </button>
-            </div>
-          </form>
-        )}
       </Modal>
 
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
