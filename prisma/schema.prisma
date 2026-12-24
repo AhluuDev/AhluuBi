@@ -445,6 +445,7 @@ model Idea {
   id          String   @id @default(cuid())
   title       String
   description String
+  attachment  String?
   poleId      String?
   pole        Pole?    @relation(fields: [poleId], references: [id], onDelete: SetNull)
   authorId    String

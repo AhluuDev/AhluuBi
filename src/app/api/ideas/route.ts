@@ -3,11 +3,55 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCoordinatorOrAdmin, requireUser } from "@/lib/auth";
 import { createNotification, safeErrorResponse } from "@/lib/services";
+import {
+  ensureIdeaSchema,
+  IDEA_DESCRIPTION_MAX_LENGTH,
+  parseIdeaAttachment,
+} from "@/lib/ideas";
 import { slugify } from "@/lib/utils";
+
+const ideaAttachmentSchema = z.object({
+  name: z.string().trim().min(1).max(180),
+  url: z
+    .string()
+    .trim()
+    .refine(
+      (u) => u.startsWith("/api/uploads/") && !u.includes(".."),
+      "URL de fichier invalide."
+    ),
+  mimeType: z
+    .enum(["text/plain", "text/markdown"])
+    .optional()
+    .default("text/plain"),
+  size: z.number().int().nonnegative().optional(),
+});
+
+const ideaPayloadSchema = z.object({
+  title: z.string().trim().min(3, "Titre requis (3 caractères min).").max(140),
+  description: z
+    .string()
+    .max(
+      IDEA_DESCRIPTION_MAX_LENGTH,
+      `La description ne peut pas dépasser ${IDEA_DESCRIPTION_MAX_LENGTH.toLocaleString("fr-FR")} caractères.`
+    )
+    .optional()
+    .default(""),
+  poleId: z.string().nullable().optional(),
+  attachment: ideaAttachmentSchema.nullable().optional(),
+});
+
+function formatIdea<T extends { attachment?: string | null }>(idea: T) {
+  return {
+    ...idea,
+    attachment: parseIdeaAttachment(idea.attachment),
+  };
+}
 
 export async function GET(req: NextRequest) {
   const auth = await requireUser();
   if ("error" in auth) return auth.error;
+
+  await ensureIdeaSchema();
 
   const sort = req.nextUrl.searchParams.get("sort") || "popular";
   const poleId = req.nextUrl.searchParams.get("poleId") || undefined;
@@ -31,6 +75,7 @@ export async function GET(req: NextRequest) {
     id: i.id,
     title: i.title,
     description: i.description,
+    attachment: parseIdeaAttachment(i.attachment),
     status: i.status,
     pole: i.pole,
     author: i.author,
@@ -47,27 +92,32 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ ideas: formatted });
 }
 
-const createIdeaSchema = z.object({
-  title: z.string().min(3, "Titre requis.").max(140),
-  description: z.string().min(5, "Décrivez brièvement votre idée.").max(2000),
-  poleId: z.string().nullable().optional(),
-});
-
 export async function POST(req: NextRequest) {
   const auth = await requireUser();
   if ("error" in auth) return auth.error;
 
   try {
+    await ensureIdeaSchema();
     const body = await req.json();
-    const parsed = createIdeaSchema.safeParse(body);
+    const parsed = ideaPayloadSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
     }
 
+    const cleanDescription = parsed.data.description.trim();
+    const attachmentObj = parsed.data.attachment ?? null;
+    if (cleanDescription.length < 5 && !attachmentObj) {
+      return NextResponse.json(
+        { error: "Décrivez votre idée (5 caractères min) ou joignez un fichier .txt." },
+        { status: 400 }
+      );
+    }
+
     const idea = await prisma.idea.create({
       data: {
-        title: parsed.data.title.trim(),
-        description: parsed.data.description.trim(),
+        title: parsed.data.title,
+        description: cleanDescription,
+        attachment: attachmentObj ? JSON.stringify(attachmentObj) : null,
         poleId: parsed.data.poleId || null,
         authorId: auth.user.id,
         votes: { create: [{ userId: auth.user.id }] },
@@ -79,7 +129,7 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json(
-      { idea: { ...idea, voteCount: 1, hasVoted: true } },
+      { idea: { ...formatIdea(idea), voteCount: 1, hasVoted: true } },
       { status: 201 }
     );
   } catch (err) {
@@ -94,8 +144,21 @@ export async function PATCH(req: NextRequest) {
   if ("error" in auth) return auth.error;
 
   try {
+    await ensureIdeaSchema();
     const body = await req.json();
-    const { ideaId, toggleVote, status, transformToProject, category, leadId, editIdea, title, description, poleId } = body as {
+    const {
+      ideaId,
+      toggleVote,
+      status,
+      transformToProject,
+      category,
+      leadId,
+      editIdea,
+      title,
+      description,
+      poleId,
+      attachment,
+    } = body as {
       ideaId: string;
       toggleVote?: boolean;
       status?: "OUVERTE" | "RETENUE" | "REFUSEE";
@@ -106,6 +169,7 @@ export async function PATCH(req: NextRequest) {
       title?: string;
       description?: string;
       poleId?: string | null;
+      attachment?: { name: string; url: string; mimeType?: string; size?: number } | null;
     };
 
     if (!ideaId) return NextResponse.json({ error: "ideaId requis." }, { status: 400 });
@@ -127,26 +191,44 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ hasVoted: !existing, voteCount });
     }
 
-    if (editIdea || title !== undefined || description !== undefined || poleId !== undefined) {
+    if (
+      editIdea ||
+      title !== undefined ||
+      description !== undefined ||
+      poleId !== undefined ||
+      attachment !== undefined
+    ) {
       if (idea.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
         return NextResponse.json(
           { error: "Seul l'auteur de cette idée ou l'administrateur peut la modifier." },
           { status: 403 }
         );
       }
-      const parsed = createIdeaSchema.safeParse({
+      const nextAttachment =
+        attachment !== undefined ? attachment : parseIdeaAttachment(idea.attachment);
+      const parsed = ideaPayloadSchema.safeParse({
         title: title ?? idea.title,
         description: description ?? idea.description,
         poleId: poleId !== undefined ? poleId : idea.poleId,
+        attachment: nextAttachment,
       });
       if (!parsed.success) {
         return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
       }
+      const cleanDescription = parsed.data.description.trim();
+      const attachmentObj = parsed.data.attachment ?? null;
+      if (cleanDescription.length < 5 && !attachmentObj) {
+        return NextResponse.json(
+          { error: "Décrivez votre idée (5 caractères min) ou joignez un fichier .txt." },
+          { status: 400 }
+        );
+      }
       const updated = await prisma.idea.update({
         where: { id: ideaId },
         data: {
-          title: parsed.data.title.trim(),
-          description: parsed.data.description.trim(),
+          title: parsed.data.title,
+          description: cleanDescription,
+          attachment: attachmentObj ? JSON.stringify(attachmentObj) : null,
           poleId: parsed.data.poleId || null,
         },
         include: {
@@ -155,7 +237,7 @@ export async function PATCH(req: NextRequest) {
           project: { select: { id: true, name: true } },
         },
       });
-      return NextResponse.json({ idea: updated });
+      return NextResponse.json({ idea: formatIdea(updated) });
     }
 
     const priv = await requireCoordinatorOrAdmin();
@@ -172,13 +254,17 @@ export async function PATCH(req: NextRequest) {
           : projCategory === "AUDIOVISUEL"
           ? "CHEF_VIDEO"
           : "RESPONSABLE";
+      const parsedAtt = parseIdeaAttachment(idea.attachment);
+      const projectDescription =
+        idea.description ||
+        (parsedAtt ? `Description dans le fichier joint : ${parsedAtt.name}` : "");
 
       const project = await prisma.$transaction(async (tx) => {
         const created = await tx.project.create({
           data: {
             slug,
             name: idea.title,
-            description: idea.description,
+            description: projectDescription,
             category: projCategory,
             status: "EN_PREPARATION",
             leadId: projLeadId,
@@ -192,7 +278,7 @@ export async function PATCH(req: NextRequest) {
               })),
             },
             ...(projCategory === "AUDIOVISUEL"
-              ? { videoProduction: { create: { synopsis: idea.description, stage: "IDEE" } } }
+              ? { videoProduction: { create: { synopsis: projectDescription, stage: "IDEE" } } }
               : {}),
           },
         });
@@ -257,6 +343,7 @@ export async function DELETE(req: NextRequest) {
   if (!id) return NextResponse.json({ error: "id requis." }, { status: 400 });
 
   try {
+    await ensureIdeaSchema();
     const idea = await prisma.idea.findUnique({ where: { id } });
     if (!idea) {
       return NextResponse.json({ error: "Idée introuvable." }, { status: 404 });

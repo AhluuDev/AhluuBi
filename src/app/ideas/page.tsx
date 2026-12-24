@@ -1,18 +1,42 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, ArrowBigUp, CheckCircle2, Rocket, XCircle, Pencil, Trash2 } from "lucide-react";
+import {
+  Plus,
+  ArrowBigUp,
+  CheckCircle2,
+  Rocket,
+  XCircle,
+  Pencil,
+  Trash2,
+  FileText,
+  Upload,
+  Eye,
+  X,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
+import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
 import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { formatRelative, IDEA_STATUS_LABELS } from "@/lib/utils";
+
+const MAX_DESC_LENGTH = 20000;
+const COLLAPSE_DESC_LENGTH = 380;
+
+interface IdeaAttachment {
+  name: string;
+  url: string;
+  mimeType: string;
+  size?: number;
+}
 
 interface IdeaItem {
   id: string;
   title: string;
   description: string;
+  attachment?: IdeaAttachment | null;
   status: string;
   voteCount: number;
   hasVoted: boolean;
@@ -33,11 +57,16 @@ export default function IdeasPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editingIdea, setEditingIdea] = useState<IdeaItem | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [poleId, setPoleId] = useState("");
+  const [attachment, setAttachment] = useState<IdeaAttachment | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [ideaToDelete, setIdeaToDelete] = useState<IdeaItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadIdeas = useCallback(async () => {
     const cacheKey = `ideas:${sort}`;
@@ -122,6 +151,7 @@ export default function IdeasPage() {
     setTitle("");
     setDescription("");
     setPoleId("");
+    setAttachment(null);
     setCreateOpen(true);
   }
 
@@ -130,11 +160,49 @@ export default function IdeasPage() {
     setTitle(idea.title);
     setDescription(idea.description);
     setPoleId(idea.pole?.id || "");
+    setAttachment(idea.attachment || null);
     setCreateOpen(true);
+  }
+
+  async function handleTextFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const extOk = /\.(txt|md)$/i.test(file.name);
+    const mimeOk = file.type === "text/plain" || file.type === "text/markdown";
+    if (!extOk && !mimeOk) {
+      toast("Seuls les fichiers .txt ou .md sont acceptés ici.", "error");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    setUploadingFile(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Impossible d'envoyer le fichier.", "error");
+        return;
+      }
+      setAttachment({
+        name: data.file.originalName,
+        url: data.file.url,
+        mimeType: data.file.mimeType === "text/markdown" ? "text/markdown" : "text/plain",
+        size: data.file.size,
+      });
+      toast("Fichier texte joint !");
+    } finally {
+      setUploadingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   }
 
   async function handleSaveIdea(e: React.FormEvent) {
     e.preventDefault();
+    if (description.trim().length < 5 && !attachment) {
+      toast("Décrivez votre idée (5 caractères min) ou joignez un fichier .txt.", "error");
+      return;
+    }
     setSaving(true);
     try {
       if (editingIdea) {
@@ -147,6 +215,7 @@ export default function IdeasPage() {
             title,
             description,
             poleId: poleId || null,
+            attachment,
           }),
         });
         const d = await res.json().catch(() => ({}));
@@ -161,6 +230,7 @@ export default function IdeasPage() {
         setTitle("");
         setDescription("");
         setPoleId("");
+        setAttachment(null);
         await loadIdeas();
         return;
       }
@@ -168,7 +238,7 @@ export default function IdeasPage() {
       const res = await fetch("/api/ideas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, description, poleId: poleId || null }),
+        body: JSON.stringify({ title, description, poleId: poleId || null, attachment }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -181,6 +251,7 @@ export default function IdeasPage() {
       setTitle("");
       setDescription("");
       setPoleId("");
+      setAttachment(null);
       await loadIdeas();
     } finally {
       setSaving(false);
@@ -286,7 +357,46 @@ export default function IdeasPage() {
                   </div>
 
                   <h2 className="text-lg font-bold">{idea.title}</h2>
-                  <p className="text-sm text-mute">{idea.description}</p>
+                  {idea.description && (
+                    <div className="space-y-1">
+                      <p className="text-sm text-mute whitespace-pre-line break-words">
+                        {idea.description.length > COLLAPSE_DESC_LENGTH && !expandedIds[idea.id]
+                          ? `${idea.description.slice(0, COLLAPSE_DESC_LENGTH)}…`
+                          : idea.description}
+                      </p>
+                      {idea.description.length > COLLAPSE_DESC_LENGTH && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedIds((prev) => ({ ...prev, [idea.id]: !prev[idea.id] }))
+                          }
+                          className="text-xs font-bold text-acc hover:underline"
+                        >
+                          {expandedIds[idea.id] ? "Réduire" : "Lire la suite"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {idea.attachment && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewFile({
+                          name: idea.attachment!.name,
+                          url: idea.attachment!.url,
+                          mimeType: idea.attachment!.mimeType,
+                          size: idea.attachment!.size,
+                        })
+                      }
+                      className="inline-flex items-center gap-2 text-xs font-bold px-3 py-1.5 rounded-lg border-2 border-ink bg-bg hover:bg-yel transition-colors"
+                    >
+                      <FileText size={14} />
+                      <span className="max-w-[220px] truncate">{idea.attachment.name}</span>
+                      <span className="inline-flex items-center gap-1 text-acc">
+                        <Eye size={13} /> Aperçu
+                      </span>
+                    </button>
+                  )}
 
                   <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-line">
                     <div className="flex items-center gap-2 text-xs text-mute">
@@ -405,20 +515,80 @@ export default function IdeasPage() {
             </select>
           </div>
           <div>
-            <label className="block text-sm font-bold mb-1">Description *</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-sm font-bold">
+                Description {attachment ? "(optionnelle)" : "*"}
+              </label>
+              <span className="text-[11px] font-semibold text-mute tabular-nums">
+                {description.length.toLocaleString("fr-FR")} / {MAX_DESC_LENGTH.toLocaleString("fr-FR")}
+              </span>
+            </div>
             <textarea
-              required
-              rows={4}
+              required={!attachment}
+              rows={6}
+              maxLength={MAX_DESC_LENGTH}
               className="brut-field !py-2.5"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Expliquez le concept, l'objectif et pourquoi cela apporterait de la valeur..."
             />
           </div>
+          <div className="space-y-2">
+            <label className="block text-sm font-bold">Fichier texte (.txt ou .md)</label>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,.md,text/plain,text/markdown"
+              onChange={handleTextFileSelect}
+              className="hidden"
+            />
+            {attachment ? (
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border-2 border-ink bg-bg">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText size={16} className="shrink-0" />
+                  <span className="text-sm font-semibold truncate">{attachment.name}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewFile({
+                        name: attachment.name,
+                        url: attachment.url,
+                        mimeType: attachment.mimeType,
+                        size: attachment.size,
+                      })
+                    }
+                    className="brut-btn brut-btn-sec brut-btn-sm !px-2.5"
+                  >
+                    <Eye size={14} /> Aperçu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAttachment(null)}
+                    aria-label="Retirer le fichier"
+                    className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={uploadingFile || saving}
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-ink bg-bg hover:bg-tint transition-colors text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <Upload size={15} />
+                {uploadingFile ? "Envoi du fichier..." : "Joindre un fichier .txt ou .md (aperçu intégré)"}
+              </button>
+            )}
+          </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || uploadingFile}
               onClick={() => {
                 setCreateOpen(false);
                 setEditingIdea(null);
@@ -427,7 +597,7 @@ export default function IdeasPage() {
             >
               Annuler
             </button>
-            <button type="submit" disabled={saving} className="brut-btn">
+            <button type="submit" disabled={saving || uploadingFile} className="brut-btn">
               {saving ? "Enregistrement..." : editingIdea ? "Enregistrer" : "Publier l’idée"}
             </button>
           </div>
@@ -464,6 +634,8 @@ export default function IdeasPage() {
           </button>
         </div>
       </Modal>
+
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </AppShell>
   );
 }
