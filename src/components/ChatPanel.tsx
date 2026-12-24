@@ -84,17 +84,80 @@ function pickSupportedAudioMime(): { mimeType: string; ext: string } {
 
 function VoiceMessagePlayer({ att }: { att: ChatAttachment }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const thumbRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const scrubbingRef = useRef(false);
+  const lastDisplayedSecRef = useRef(0);
+  const durationRef = useRef(att.durationSec || 0);
+
   const [playing, setPlaying] = useState(false);
-  const [current, setCurrent] = useState(0);
+  const [displaySec, setDisplaySec] = useState(0);
   const [duration, setDuration] = useState(att.durationSec || 0);
+  const [rangeVal, setRangeVal] = useState(0);
+
+  const stopRaf = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const paintProgress = useCallback((timeSec: number, durSec: number) => {
+    const safeDur = durSec > 0 ? durSec : 1;
+    const ratio = Math.min(1, Math.max(0, timeSec / safeDur));
+    if (fillRef.current) {
+      fillRef.current.style.transform = `scaleX(${ratio})`;
+    }
+    if (thumbRef.current) {
+      thumbRef.current.style.left = `${ratio * 100}%`;
+    }
+    const floored = Math.floor(Math.max(0, timeSec));
+    if (floored !== lastDisplayedSecRef.current) {
+      lastDisplayedSecRef.current = floored;
+      setDisplaySec(floored);
+    }
+  }, []);
+
+  const startRaf = useCallback(() => {
+    stopRaf();
+    const tick = () => {
+      const el = audioRef.current;
+      if (el && !el.paused && !el.ended && !scrubbingRef.current) {
+        const dur =
+          Number.isFinite(el.duration) && el.duration > 0
+            ? el.duration
+            : durationRef.current;
+        paintProgress(el.currentTime, dur);
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+      }
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }, [paintProgress, stopRaf]);
+
+  useEffect(() => {
+    durationRef.current = duration;
+  }, [duration]);
 
   useEffect(() => {
     const el = audioRef.current;
+    paintProgress(0, durationRef.current);
     return () => {
+      stopRaf();
       if (el && activeAudioEl === el) activeAudioEl = null;
       el?.pause();
     };
-  }, []);
+  }, [paintProgress, stopRaf]);
+
+  function syncAudioDuration(el: HTMLAudioElement) {
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      durationRef.current = el.duration;
+      setDuration(el.duration);
+      paintProgress(el.currentTime, el.duration);
+    }
+  }
 
   async function togglePlay() {
     const el = audioRef.current;
@@ -114,63 +177,108 @@ function VoiceMessagePlayer({ att }: { att: ChatAttachment }) {
     }
   }
 
-  function handleSeek(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleScrub(next: number, commit: boolean) {
     const el = audioRef.current;
-    if (!el) return;
-    const next = Number(e.target.value);
-    el.currentTime = next;
-    setCurrent(next);
+    const dur = durationRef.current > 0 ? durationRef.current : 1;
+    const clamped = Math.min(dur, Math.max(0, next));
+    setRangeVal(clamped);
+    paintProgress(clamped, dur);
+    if (commit && el) {
+      el.currentTime = clamped;
+    }
   }
 
   const effectiveDuration = duration > 0 ? duration : 1;
   const downloadHref = `${att.url}${att.url.includes("?") ? "&" : "?"}download=1`;
 
   return (
-    <div className="inline-flex items-center gap-2.5 border-2 border-ink rounded-xl bg-bg px-3 py-2 w-full max-w-[300px] shadow-brut-sm">
+    <div className="flex items-center gap-2.5 border-2 border-ink rounded-2xl bg-bg px-3 py-2.5 w-full sm:max-w-[320px] shadow-brut-sm">
       <audio
         ref={audioRef}
         src={att.url}
         preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPlay={() => {
+          setPlaying(true);
+          startRaf();
+        }}
+        onPause={() => {
+          setPlaying(false);
+          stopRaf();
+          const el = audioRef.current;
+          if (el && !scrubbingRef.current) {
+            setRangeVal(el.currentTime);
+            paintProgress(el.currentTime, durationRef.current);
+          }
+        }}
         onEnded={() => {
           setPlaying(false);
-          setCurrent(0);
+          stopRaf();
+          lastDisplayedSecRef.current = 0;
+          setDisplaySec(0);
+          setRangeVal(0);
+          paintProgress(0, durationRef.current);
         }}
-        onLoadedMetadata={(e) => {
-          const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setDuration(d);
-        }}
-        onTimeUpdate={(e) => {
-          setCurrent(e.currentTarget.currentTime);
-        }}
+        onLoadedMetadata={(e) => syncAudioDuration(e.currentTarget)}
+        onDurationChange={(e) => syncAudioDuration(e.currentTarget)}
       />
       <button
         type="button"
         onClick={togglePlay}
         aria-label={playing ? "Pause" : "Lire le message vocal"}
-        className="w-8 h-8 rounded-full border-2 border-ink bg-av text-ink flex items-center justify-center shrink-0 hover:bg-yel transition-colors"
+        className="w-10 h-10 sm:w-9 sm:h-9 rounded-full border-2 border-ink bg-av text-ink flex items-center justify-center shrink-0 hover:bg-yel active:translate-y-[1px] transition-colors"
       >
-        {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="ml-0.5" />}
+        {playing ? (
+          <Pause size={15} fill="currentColor" />
+        ) : (
+          <Play size={15} fill="currentColor" className="ml-0.5" />
+        )}
       </button>
-      <div className="flex-1 min-w-0 space-y-1">
-        <input
-          type="range"
-          min={0}
-          max={effectiveDuration}
-          step={0.1}
-          value={Math.min(current, effectiveDuration)}
-          onChange={handleSeek}
-          aria-label="Position dans le message vocal"
-          className="w-full h-1.5 accent-[#FF6A1A] cursor-pointer block"
-        />
-        <div className="flex items-center justify-between text-[10px] font-bold text-mute">
+      <div className="flex-1 min-w-0 space-y-1.5">
+        <div className="relative h-5 flex items-center">
+          <div className="w-full h-2 rounded-full border border-ink bg-white overflow-hidden">
+            <div
+              ref={fillRef}
+              className="h-full w-full bg-av origin-left will-change-transform"
+              style={{ transform: "scaleX(0)" }}
+            />
+          </div>
+          <div
+            ref={thumbRef}
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-ink border-2 border-white shadow-sm will-change-[left]"
+            style={{ left: "0%" }}
+          />
+          <input
+            type="range"
+            min={0}
+            max={effectiveDuration}
+            step="any"
+            value={Math.min(rangeVal, effectiveDuration)}
+            onPointerDown={() => {
+              scrubbingRef.current = true;
+            }}
+            onPointerUp={(e) => {
+              scrubbingRef.current = false;
+              handleScrub(Number(e.currentTarget.value), true);
+              if (playing) startRaf();
+            }}
+            onPointerCancel={() => {
+              scrubbingRef.current = false;
+              if (playing) startRaf();
+            }}
+            onChange={(e) => {
+              handleScrub(Number(e.target.value), true);
+            }}
+            aria-label="Position dans le message vocal"
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-mute whitespace-nowrap">
           <span className="inline-flex items-center gap-1">
-            <Mic size={10} /> Vocal
+            <Mic size={11} /> Vocal
           </span>
-          <span>
-            {playing || current > 0
-              ? `${formatAudioTime(current)} / ${formatAudioTime(duration)}`
+          <span className="tabular-nums">
+            {playing || displaySec > 0
+              ? `${formatAudioTime(displaySec)} / ${formatAudioTime(duration)}`
               : formatAudioTime(duration)}
           </span>
         </div>
@@ -180,9 +288,9 @@ function VoiceMessagePlayer({ att }: { att: ChatAttachment }) {
         download={att.name}
         title="Télécharger le vocal"
         aria-label="Télécharger le vocal"
-        className="p-1.5 rounded-lg text-mute hover:text-ink hover:bg-white transition-colors shrink-0"
+        className="w-8 h-8 flex items-center justify-center rounded-lg text-mute hover:text-ink hover:bg-white transition-colors shrink-0"
       >
-        <Download size={13} />
+        <Download size={14} />
       </a>
     </div>
   );
@@ -663,7 +771,7 @@ export function ChatPanel({
       )}
 
       {/* Messages feed */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
+      <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-3 sm:py-4 space-y-3.5">
         {messages.length === 0 ? (
           <p className="text-sm text-mute text-center py-12">
             Aucun message ici pour l’instant. Lancez la discussion !
@@ -684,7 +792,7 @@ export function ChatPanel({
             return (
               <div
                 key={m.id}
-                className="group flex items-start gap-3 hover:bg-bg/70 -mx-2 px-2 py-1.5 rounded-xl transition-colors"
+                className="group relative flex items-start gap-2.5 sm:gap-3 hover:bg-bg/70 -mx-1.5 sm:-mx-2 px-1.5 sm:px-2 py-1.5 rounded-xl transition-colors"
               >
                 <Avatar
                   name={m.author.fullName}
@@ -785,10 +893,43 @@ export function ChatPanel({
                       ))}
                     </div>
                   )}
+                  {/* Mobile quick actions (never steals horizontal width from message/vocal) */}
+                  <div className="flex sm:hidden items-center gap-1 mt-1.5 text-mute">
+                    <button
+                      type="button"
+                      onClick={() => setReplyTo(m)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-bg text-[11px] font-semibold"
+                      title="Répondre"
+                    >
+                      <Reply size={12} /> Répondre
+                    </button>
+                    {canPin && (
+                      <button
+                        type="button"
+                        onClick={() => togglePin(m.id)}
+                        className="p-1 rounded-md border border-line bg-bg"
+                        title={m.isPinned ? "Désépingler" : "Épingler"}
+                        aria-label={m.isPinned ? "Désépingler" : "Épingler"}
+                      >
+                        <Pin size={12} />
+                      </button>
+                    )}
+                    {(m.author.id === user?.id || user?.role === "ADMIN") && (
+                      <button
+                        type="button"
+                        onClick={() => deleteMessage(m.id)}
+                        className="p-1 rounded-md border border-line bg-bg text-hi"
+                        title="Supprimer"
+                        aria-label="Supprimer"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {/* Hover actions */}
-                <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-1 bg-white border border-ink rounded-lg p-0.5 shadow-brut-sm transition-opacity">
+                {/* Desktop hover actions (absolute overlay so messages always keep full width) */}
+                <div className="hidden sm:flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 absolute right-2 top-1 z-10 items-center gap-1 bg-white border border-ink rounded-lg p-0.5 shadow-brut-sm transition-opacity">
                   {QUICK_EMOJIS.slice(0, 3).map((em) => (
                     <button
                       key={em}
@@ -836,7 +977,7 @@ export function ChatPanel({
       </div>
 
       {/* Composer */}
-      <form onSubmit={handleSend} className="p-3.5 border-t-2 border-ink bg-bg rounded-b-2xl space-y-2">
+      <form onSubmit={handleSend} className="p-2.5 sm:p-3.5 border-t-2 border-ink bg-bg rounded-b-2xl space-y-2">
         {replyTo && (
           <div className="flex items-center justify-between gap-2 text-xs bg-white border border-ink rounded-lg px-2.5 py-1.5">
             <span className="truncate">
@@ -872,37 +1013,46 @@ export function ChatPanel({
           </div>
         )}
         {recording ? (
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
               onClick={() => stopVoiceRecording("cancel")}
-              className="brut-btn brut-btn-sec !px-3 text-hi"
+              className="brut-btn brut-btn-sec !w-11 !px-0 shrink-0 text-hi"
               title="Annuler l’enregistrement"
               aria-label="Annuler l’enregistrement"
             >
               <Trash2 size={17} />
             </button>
-            <div className="flex-1 min-w-0 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border-2 border-ink bg-[#FFD6E5]">
-              <span className="inline-flex items-center gap-2 text-sm font-bold text-ink">
+            <div className="relative overflow-hidden flex-1 min-w-0 flex items-center justify-between gap-2 px-3 sm:px-4 min-h-[44px] rounded-xl border-2 border-ink bg-[#FFD6E5]">
+              <div
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-hi/70 origin-left transition-transform duration-200 ease-linear"
+                style={{
+                  transform: `scaleX(${Math.min(1, recordSeconds / MAX_VOICE_SECONDS)})`,
+                }}
+              />
+              <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-ink whitespace-nowrap">
                 <span className="w-2.5 h-2.5 rounded-full bg-hi animate-pulse shrink-0" />
-                Enregistrement...
+                <span className="sm:hidden">Enreg...</span>
+                <span className="hidden sm:inline">Enregistrement...</span>
               </span>
-              <span className="text-sm font-bold tabular-nums text-ink">
-                {formatAudioTime(recordSeconds)} / {formatAudioTime(MAX_VOICE_SECONDS)}
+              <span className="text-xs sm:text-sm font-bold tabular-nums text-ink whitespace-nowrap shrink-0">
+                {formatAudioTime(recordSeconds)}
+                <span className="hidden sm:inline"> / {formatAudioTime(MAX_VOICE_SECONDS)}</span>
               </span>
             </div>
             <button
               type="button"
               onClick={() => stopVoiceRecording("send")}
-              className="brut-btn !px-4"
+              className="brut-btn !w-11 !px-0 sm:!w-auto sm:!px-4 shrink-0"
               title="Envoyer le message vocal"
+              aria-label="Envoyer le message vocal"
             >
               <Send size={16} />
               <span className="hidden sm:inline">Envoyer</span>
             </button>
           </div>
         ) : (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <input
             ref={fileRef}
             type="file"
@@ -913,20 +1063,11 @@ export function ChatPanel({
             type="button"
             onClick={() => fileRef.current?.click()}
             disabled={uploading || sendingVoice}
-            className="brut-btn brut-btn-sec !px-3"
+            className="brut-btn brut-btn-sec !w-11 !px-0 shrink-0"
             title="Joindre une image ou un fichier"
+            aria-label="Joindre une image ou un fichier"
           >
             <Paperclip size={17} />
-          </button>
-          <button
-            type="button"
-            onClick={startVoiceRecording}
-            disabled={uploading || sending || sendingVoice}
-            className="brut-btn brut-btn-sec !px-3"
-            title="Enregistrer un message vocal"
-            aria-label="Enregistrer un message vocal"
-          >
-            <Mic size={17} />
           </button>
           <div className="relative flex-1 min-w-0">
             {mentionRange && filteredMentions.length > 0 && (
@@ -988,15 +1129,33 @@ export function ChatPanel({
                 }
               }}
               onBlur={() => setMentionRange(null)}
-              placeholder={sendingVoice ? "Envoi du message vocal..." : "Écrire un message (@pseudo pour mentionner)..."}
+              placeholder={sendingVoice ? "Envoi du vocal..." : "Écrire (@pseudo)..."}
               disabled={sendingVoice}
-              className="brut-field"
+              className="brut-field !px-3 sm:!px-3.5"
             />
           </div>
-          <button type="submit" disabled={sending || uploading || sendingVoice} className="brut-btn !px-4">
-            <Send size={16} />
-            <span className="hidden sm:inline">Envoyer</span>
-          </button>
+          {text.trim() || attachments.length > 0 || sending ? (
+            <button
+              type="submit"
+              disabled={sending || uploading || sendingVoice}
+              className="brut-btn !w-11 !px-0 sm:!w-auto sm:!px-4 shrink-0"
+              aria-label="Envoyer le message"
+            >
+              <Send size={16} />
+              <span className="hidden sm:inline">Envoyer</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={startVoiceRecording}
+              disabled={uploading || sending || sendingVoice}
+              className="brut-btn !w-11 !px-0 shrink-0"
+              title="Enregistrer un message vocal"
+              aria-label="Enregistrer un message vocal"
+            >
+              <Mic size={18} />
+            </button>
+          )}
         </div>
         )}
       </form>
