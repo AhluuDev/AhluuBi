@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Upload, Save } from "lucide-react";
+import { Save, Shuffle, Sparkles, Type } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
+import { AVATAR_PRESETS } from "@/components/AvatarPresets";
 import { Avatar, CategoryTag } from "@/components/Brand";
 import { AVATAR_COLORS, ROLE_LABELS } from "@/lib/utils";
 
@@ -35,19 +36,14 @@ export default function ProfilePage() {
     setAvatarUrl(user.avatarUrl || null);
   }, [user]);
 
-  async function uploadAvatar(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await fetch("/api/upload", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) {
-      toast(data.error || "Erreur d'upload.", "error");
-      return;
-    }
-    setAvatarUrl(data.file.url);
-    toast("Photo chargée — cliquez sur Enregistrer.");
+  function randomizeAvatar() {
+    const otherPresets = AVATAR_PRESETS.filter((p) => p.value !== avatarUrl);
+    const pick =
+      otherPresets[Math.floor(Math.random() * otherPresets.length)] || AVATAR_PRESETS[0];
+    const brightColors = AVATAR_COLORS.filter((c) => c !== "#14120F");
+    const col = brightColors[Math.floor(Math.random() * brightColors.length)] || "#FFC93C";
+    setAvatarUrl(pick.value);
+    setAvatarColor(col);
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -100,45 +96,98 @@ export default function ProfilePage() {
         </div>
 
         <form onSubmit={handleSave} className="brut-card p-6 space-y-5">
-          <div className="flex items-center gap-4 flex-wrap">
-            <Avatar name={fullName || "?"} color={avatarColor} url={avatarUrl} size={68} />
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                {(user?.poles && user.poles.length > 0
-                  ? user.poles
-                  : user?.pole
-                  ? [user.pole]
-                  : []
-                ).map((p) => (
-                  <CategoryTag key={p.id} category={p.slug} />
-                ))}
-                <span className="brut-tag bg-bg">{ROLE_LABELS[user?.role || "MEMBRE"]}</span>
-                {user?.teams.map((t) => (
-                  <span key={t.id} className="brut-tag bg-tint">{t.name}</span>
-                ))}
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <label className="brut-btn brut-btn-sec brut-btn-sm cursor-pointer">
-                  <Upload size={14} /> Changer la photo
-                  <input type="file" accept="image/*" className="hidden" onChange={uploadAvatar} />
-                </label>
-                <div className="flex items-center gap-1.5">
-                  {AVATAR_COLORS.map((col) => (
-                    <button
-                      key={col}
-                      type="button"
-                      onClick={() => {
-                        setAvatarUrl(null);
-                        setAvatarColor(col);
-                      }}
-                      className={`w-6 h-6 rounded-full border-2 ${
-                        avatarColor === col && !avatarUrl ? "border-ink scale-110" : "border-ink/40"
-                      }`}
-                      style={{ background: col }}
-                      aria-label={`Couleur ${col}`}
-                    />
-                  ))}
+          <div className="space-y-4 pb-4 border-b border-line">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-4 flex-wrap">
+                <Avatar name={fullName || "?"} color={avatarColor} url={avatarUrl} size={76} />
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {(user?.poles && user.poles.length > 0
+                      ? user.poles
+                      : user?.pole
+                      ? [user.pole]
+                      : []
+                    ).map((p) => (
+                      <CategoryTag key={p.id} category={p.slug} />
+                    ))}
+                    <span className="brut-tag bg-bg">{ROLE_LABELS[user?.role || "MEMBRE"]}</span>
+                    {user?.teams.map((t) => (
+                      <span key={t.id} className="brut-tag bg-tint">{t.name}</span>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-mute">Fond :</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {AVATAR_COLORS.map((col) => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => setAvatarColor(col)}
+                          className={`w-6 h-6 rounded-full border-2 transition-transform ${
+                            avatarColor === col
+                              ? "border-ink scale-115 shadow-brut-sm"
+                              : "border-ink/40 hover:scale-105"
+                          }`}
+                          style={{ background: col }}
+                          aria-label={`Couleur ${col}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={randomizeAvatar}
+                  className="brut-btn brut-btn-sec brut-btn-sm"
+                >
+                  <Shuffle size={14} /> Aléatoire
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAvatarUrl(null)}
+                  className={`brut-btn brut-btn-sm ${
+                    !avatarUrl ? "bg-yel" : "brut-btn-sec"
+                  }`}
+                >
+                  <Type size={14} /> Initiales
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-sm font-bold">
+                <Sparkles size={15} className="text-av" />
+                <span>Choisir un avatar stylé</span>
+              </div>
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-2.5">
+                {AVATAR_PRESETS.map((preset) => {
+                  const selected = avatarUrl === preset.value;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setAvatarUrl(preset.value)}
+                      className={`group flex flex-col items-center gap-1.5 p-2 rounded-2xl border-2 transition-all ${
+                        selected
+                          ? "border-ink bg-yel/65 shadow-brut-sm -translate-y-0.5"
+                          : "border-line bg-bg hover:border-ink hover:bg-white"
+                      }`}
+                    >
+                      <Avatar
+                        name={preset.label}
+                        color={avatarColor}
+                        url={preset.value}
+                        size={44}
+                      />
+                      <span className="text-[11px] font-bold leading-none truncate max-w-full">
+                        {preset.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, requireUser, serializeUser, USER_RELATIONS_INCLUDE, verifyPassword } from "@/lib/auth";
+import { isValidAvatarValue } from "@/components/AvatarPresets";
 import { safeErrorResponse } from "@/lib/services";
 
 const profileSchema = z.object({
@@ -17,7 +18,12 @@ const profileSchema = z.object({
   githubUrl: z.string().max(255).nullable().optional(),
   portfolioUrl: z.string().max(255).nullable().optional(),
   youtubeUrl: z.string().max(255).nullable().optional(),
-  avatarUrl: z.string().max(500).nullable().optional(),
+  avatarUrl: z
+    .string()
+    .max(500)
+    .nullable()
+    .optional()
+    .refine((val) => isValidAvatarValue(val), "Avatar sélectionné invalide."),
   avatarColor: z.string().max(20).optional(),
   currentPassword: z.string().optional(),
   newPassword: z.string().min(8).optional(),

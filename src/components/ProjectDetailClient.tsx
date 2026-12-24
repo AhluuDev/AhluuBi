@@ -507,8 +507,8 @@ export function ProjectDetailClient() {
             </Link>
           )}
 
-          <div className="flex items-start justify-between gap-4 flex-wrap">
-            <div>
+          <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+            <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap mb-2">
                 <CategoryTag category={project.category} />
                 <span
@@ -537,7 +537,7 @@ export function ProjectDetailClient() {
               <p className="text-sm text-mute mt-1 max-w-2xl">{project.description}</p>
             </div>
 
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center justify-end gap-2.5 flex-wrap md:max-w-[48%] lg:max-w-none lg:shrink-0 self-end md:self-start ml-auto">
               {project.githubUrl && (
                 <a
                   href={project.githubUrl}

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Flag, X } from "lucide-react";
+import { getAvatarPreset } from "@/components/AvatarPresets";
 import { getInitials, PROJECT_CATEGORY_LABELS, TASK_PRIORITY_LABELS } from "@/lib/utils";
 
 export function AhluuLogo({
@@ -43,6 +44,7 @@ export function Avatar({
   size?: number;
 }) {
   const isDarkBg = color === "#14120F" || color === "#2F5BFF" || color === "#C2104F";
+  const preset = getAvatarPreset(url);
   return (
     <span
       className="brut-who"
@@ -55,7 +57,9 @@ export function Avatar({
       }}
       title={name}
     >
-      {url ? (
+      {preset ? (
+        preset.render()
+      ) : url ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={url} alt={name} className="w-full h-full object-cover" />
       ) : (
