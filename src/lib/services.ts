@@ -64,6 +64,12 @@ export async function logActivity(params: {
   }
 }
 
+const EMAIL_ENABLED_NOTIFICATION_TYPES = new Set<NotificationType>([
+  "PROJECT_INVITE",
+  "IDEA_VALIDATED",
+  "HACKATHON_REQUEST",
+]);
+
 export async function createNotification(params: {
   userId: string;
   type: NotificationType;
@@ -89,7 +95,9 @@ export async function createNotification(params: {
     });
 
     const shouldSendEmail =
-      params.sendEmail !== undefined ? params.sendEmail : params.type !== "ANNOUNCEMENT";
+      params.sendEmail !== undefined
+        ? params.sendEmail
+        : EMAIL_ENABLED_NOTIFICATION_TYPES.has(params.type);
     if (shouldSendEmail && isSmtpConfigured()) {
       try {
         const [recipient, adminEmail] = await Promise.all([

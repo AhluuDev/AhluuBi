@@ -315,6 +315,7 @@ export async function POST(
         title: "Demande acceptée !",
         content: `Vous faites maintenant partie de l'équipe « ${record.team.name} ».`,
         linkUrl: `/hackathons/${id}`,
+        sendEmail: true,
       });
       return NextResponse.json({ ok: true });
     }
