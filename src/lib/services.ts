@@ -1,6 +1,44 @@
 import { prisma } from "./prisma";
 import { emitRealtime } from "./events";
 import { extractMentions } from "./utils";
+import { isSmtpConfigured, resolveAppUrl, sendNotificationEmail } from "./mailer";
+
+type NotificationType =
+  | "TASK_ASSIGNED"
+  | "MENTION"
+  | "COMMENT"
+  | "IDEA_VALIDATED"
+  | "PROJECT_INVITE"
+  | "ANNOUNCEMENT"
+  | "HACKATHON_REQUEST"
+  | "SYSTEM";
+
+const NOTIFICATION_EMAIL_META: Record<
+  NotificationType,
+  { badge: string; badgeColor: string; ctaLabel: string }
+> = {
+  TASK_ASSIGNED: { badge: "Tâche assignée", badgeColor: "#FF6B1A", ctaLabel: "Voir la tâche" },
+  MENTION: { badge: "Mention", badgeColor: "#2D5BFF", ctaLabel: "Voir le message" },
+  COMMENT: { badge: "Commentaire", badgeColor: "#2D5BFF", ctaLabel: "Voir le commentaire" },
+  IDEA_VALIDATED: { badge: "Boîte à idées", badgeColor: "#FFC93C", ctaLabel: "Voir l’idée" },
+  PROJECT_INVITE: { badge: "Projet", badgeColor: "#2D5BFF", ctaLabel: "Ouvrir le projet" },
+  ANNOUNCEMENT: { badge: "Annonce", badgeColor: "#FFC93C", ctaLabel: "Ouvrir Ahluu Bi" },
+  HACKATHON_REQUEST: { badge: "Hackathon", badgeColor: "#FF6B1A", ctaLabel: "Voir le hackathon" },
+  SYSTEM: { badge: "Notification", badgeColor: "#FFC93C", ctaLabel: "Ouvrir Ahluu Bi" },
+};
+
+export async function getPrimaryAdminEmail(): Promise<string | null> {
+  try {
+    const admin = await prisma.user.findFirst({
+      where: { role: "ADMIN", status: "ACTIF" },
+      orderBy: { createdAt: "asc" },
+      select: { email: true },
+    });
+    return admin?.email || null;
+  } catch {
+    return null;
+  }
+}
 
 export async function logActivity(params: {
   userId: string;
@@ -28,18 +66,11 @@ export async function logActivity(params: {
 
 export async function createNotification(params: {
   userId: string;
-  type:
-    | "TASK_ASSIGNED"
-    | "MENTION"
-    | "COMMENT"
-    | "IDEA_VALIDATED"
-    | "PROJECT_INVITE"
-    | "ANNOUNCEMENT"
-    | "HACKATHON_REQUEST"
-    | "SYSTEM";
+  type: NotificationType;
   title: string;
   content: string;
   linkUrl?: string;
+  sendEmail?: boolean;
 }) {
   try {
     const notification = await prisma.notification.create({
@@ -56,6 +87,36 @@ export async function createNotification(params: {
       userId: params.userId,
       payload: notification,
     });
+
+    const shouldSendEmail =
+      params.sendEmail !== undefined ? params.sendEmail : params.type !== "ANNOUNCEMENT";
+    if (shouldSendEmail && isSmtpConfigured()) {
+      try {
+        const [recipient, adminEmail] = await Promise.all([
+          prisma.user.findUnique({
+            where: { id: params.userId },
+            select: { email: true, status: true },
+          }),
+          getPrimaryAdminEmail(),
+        ]);
+        if (recipient && recipient.status === "ACTIF" && recipient.email) {
+          const meta = NOTIFICATION_EMAIL_META[params.type];
+          await sendNotificationEmail({
+            recipients: [recipient.email],
+            badge: meta.badge,
+            badgeColor: meta.badgeColor,
+            title: params.title,
+            content: params.content,
+            ctaLabel: meta.ctaLabel,
+            replyTo: adminEmail,
+            appUrl: resolveAppUrl(params.linkUrl),
+          });
+        }
+      } catch (mailErr) {
+        console.error("createNotification email error:", mailErr);
+      }
+    }
+
     return notification;
   } catch (err) {
     console.error("createNotification error:", err);

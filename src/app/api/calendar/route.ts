@@ -2,7 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { safeErrorResponse } from "@/lib/services";
+import { createNotification, getPrimaryAdminEmail, safeErrorResponse } from "@/lib/services";
+import { resolveAppUrl, sendNotificationEmail } from "@/lib/mailer";
+
+const CALENDAR_TYPE_LABELS: Record<string, string> = {
+  REUNION: "Réunion",
+  DEADLINE: "Échéance",
+  PUBLICATION: "Publication",
+  SPRINT_REVIEW: "Revue de sprint",
+  HACKATHON: "Hackathon",
+  AUTRE: "Événement",
+};
 
 export async function GET() {
   const auth = await requireUser();
@@ -90,7 +100,59 @@ export async function POST(req: NextRequest) {
       include: { pole: { select: { id: true, name: true, slug: true } } },
     });
 
-    return NextResponse.json({ event }, { status: 201 });
+    const recipients = await prisma.user.findMany({
+      where: {
+        status: "ACTIF",
+        id: { not: auth.user.id },
+        ...(parsed.data.poleId
+          ? {
+              OR: [
+                { role: "ADMIN" },
+                { poleId: parsed.data.poleId },
+                { poles: { some: { poleId: parsed.data.poleId } } },
+              ],
+            }
+          : {}),
+      },
+      select: { id: true, email: true },
+    });
+
+    const typeLabel = CALENDAR_TYPE_LABELS[event.type] || "Événement";
+    const startLabel = event.startAt.toLocaleString("fr-FR", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    await Promise.all(
+      recipients.map((r) =>
+        createNotification({
+          userId: r.id,
+          type: "SYSTEM",
+          title: `${typeLabel} : ${event.title}`,
+          content: `${startLabel}${event.pole ? ` · ${event.pole.name}` : ""}`,
+          linkUrl: "/calendar",
+          sendEmail: false,
+        })
+      )
+    );
+
+    const adminEmail = await getPrimaryAdminEmail();
+    const emailStats = await sendNotificationEmail({
+      recipients: recipients.map((r) => r.email).filter(Boolean),
+      badge: typeLabel,
+      badgeColor: "#FFC93C",
+      title: event.title,
+      metaLine: `Ajouté par ${auth.user.fullName} · ${startLabel}${event.pole ? ` · ${event.pole.name}` : " · Toute l’équipe"}`,
+      content: event.description || `Un nouvel événement (${typeLabel.toLowerCase()}) a été ajouté au calendrier Ahluu Bi.`,
+      ctaLabel: "Voir le calendrier",
+      replyTo: adminEmail,
+      appUrl: resolveAppUrl("/calendar", req.nextUrl.origin),
+    });
+
+    return NextResponse.json({ event, emailStats }, { status: 201 });
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });

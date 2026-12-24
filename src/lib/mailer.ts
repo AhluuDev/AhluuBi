@@ -186,18 +186,64 @@ export interface SendAnnouncementEmailParams {
   authorName: string;
   poleName?: string | null;
   expiresAt?: Date | null;
+  replyTo?: string | null;
   appUrl: string;
 }
 
-export async function sendAnnouncementEmail(
-  params: SendAnnouncementEmailParams
-): Promise<{
+export interface SendNotificationEmailParams {
+  recipients: string[];
+  badge: string;
+  badgeColor?: string;
+  title: string;
+  content: string;
+  ctaLabel?: string;
+  metaLine?: string | null;
+  replyTo?: string | null;
+  appUrl: string;
+}
+
+export interface SendBatchEmailResult {
   configured: boolean;
   sent: number;
   failed: number;
   provider: string | null;
   error: string | null;
-}> {
+}
+
+export function resolveAppUrl(linkUrl?: string | null, fallbackOrigin?: string): string {
+  const rawBase = (process.env.NEXT_PUBLIC_APP_URL || fallbackOrigin || "https://ahluu-bi.vercel.app").trim();
+  let base = "https://ahluu-bi.vercel.app";
+  try {
+    const parsedBase = new URL(rawBase);
+    if (parsedBase.protocol === "http:" || parsedBase.protocol === "https:") {
+      base = parsedBase.origin;
+    }
+  } catch {
+    base = "https://ahluu-bi.vercel.app";
+  }
+
+  if (!linkUrl) return `${base}/notifications`;
+  const trimmed = linkUrl.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol === "http:" || u.protocol === "https:") return u.toString();
+    } catch {
+      return `${base}/notifications`;
+    }
+  }
+  if (trimmed.startsWith("/")) return `${base}${trimmed}`;
+  return `${base}/${trimmed}`;
+}
+
+async function sendBatchedEmail(params: {
+  recipients: string[];
+  subject: string;
+  text: string;
+  html: string;
+  replyTo?: string | null;
+  logLabel: string;
+}): Promise<SendBatchEmailResult> {
   const uniqueEmails = Array.from(
     new Set(params.recipients.map((e) => e.trim().toLowerCase()).filter(Boolean))
   );
@@ -217,6 +263,139 @@ export async function sendAnnouncementEmail(
 
   const cfg = getSmtpConfig();
   const { transporter, from, provider } = createTransporter();
+  const cleanReplyTo =
+    params.replyTo && params.replyTo.trim().toLowerCase() !== cfg.user.toLowerCase()
+      ? params.replyTo.trim()
+      : undefined;
+
+  let sent = 0;
+  let failed = 0;
+  let lastError: string | null = null;
+
+  // Single recipient: direct To for natural inbox display.
+  if (uniqueEmails.length === 1) {
+    try {
+      await transporter.sendMail({
+        from,
+        to: uniqueEmails[0],
+        ...(cleanReplyTo ? { replyTo: cleanReplyTo } : {}),
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      });
+      sent = 1;
+    } catch (err) {
+      failed = 1;
+      lastError = err instanceof Error ? err.message : "Erreur SMTP lors de l'envoi.";
+      console.error(`SMTP ${params.logLabel} send error:`, err);
+    }
+    return { configured: true, sent, failed, provider, error: lastError };
+  }
+
+  // Multiple recipients: BCC batches of 50 so addresses stay private and serverless stays fast.
+  for (let i = 0; i < uniqueEmails.length; i += 50) {
+    const batch = uniqueEmails.slice(i, i + 50);
+    try {
+      await transporter.sendMail({
+        from,
+        to: cfg.user,
+        bcc: batch,
+        ...(cleanReplyTo ? { replyTo: cleanReplyTo } : {}),
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      });
+      sent += batch.length;
+    } catch (err) {
+      failed += batch.length;
+      lastError = err instanceof Error ? err.message : "Erreur SMTP lors de l'envoi.";
+      console.error(`SMTP ${params.logLabel} send error:`, err);
+    }
+  }
+
+  return { configured: true, sent, failed, provider, error: lastError };
+}
+
+export async function sendNotificationEmail(
+  params: SendNotificationEmailParams
+): Promise<SendBatchEmailResult> {
+  const safeBadge = escapeHtml(params.badge);
+  const safeTitle = escapeHtml(params.title);
+  const safeContent = escapeHtml(params.content).replace(/\n/g, "<br />");
+  const safeCta = escapeHtml(params.ctaLabel || "Ouvrir Ahluu Bi");
+  const safeUrl = escapeHtml(params.appUrl);
+  const safeMeta = params.metaLine ? escapeHtml(params.metaLine) : null;
+  const badgeColor =
+    params.badgeColor && /^#[0-9a-f]{3,8}$/i.test(params.badgeColor)
+      ? params.badgeColor
+      : "#FFC93C";
+  const badgeTextColor = badgeColor.toUpperCase() === "#2D5BFF" ? "#FFFFFF" : "#14120F";
+
+  const subject = `[Ahluu Bi] ${params.badge} : ${params.title}`;
+  const text = [
+    `${params.badge} — Ahluu Bi`,
+    ``,
+    params.title,
+    ...(params.metaLine ? [params.metaLine] : []),
+    ``,
+    params.content,
+    ``,
+    `${params.ctaLabel || "Ouvrir Ahluu Bi"} : ${params.appUrl}`,
+    ``,
+    `— L'équipe AhluDev`,
+  ].join("\n");
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:24px;background:#FFF8F0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#14120F;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;">
+      <tr>
+        <td style="background:#FFFFFF;border:3px solid #14120F;border-radius:20px;box-shadow:6px 6px 0 #14120F;padding:32px;">
+          <div style="margin-bottom:18px;">
+            <span style="display:inline-block;background:${badgeColor};color:${badgeTextColor};border:2px solid #14120F;border-radius:999px;padding:6px 14px;font-weight:700;font-size:12px;">
+              AhluDev · ${safeBadge}
+            </span>
+          </div>
+          <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:800;color:#14120F;">
+            ${safeTitle}
+          </h1>
+          ${safeMeta ? `<p style="margin:0 0 16px;font-size:13px;color:#5C554C;">${safeMeta}</p>` : ""}
+          <div style="background:#FFF8F0;border:2px solid #14120F;border-radius:14px;padding:18px;margin:0 0 22px;font-size:15px;line-height:1.6;color:#14120F;">
+            ${safeContent}
+          </div>
+          <p style="margin:0 0 16px;">
+            <a href="${safeUrl}" style="display:inline-block;background:#FF6B1A;color:#14120F;text-decoration:none;font-weight:800;font-size:15px;padding:12px 22px;border:3px solid #14120F;border-radius:14px;box-shadow:4px 4px 0 #14120F;">
+              ${safeCta}
+            </a>
+          </p>
+          <hr style="border:none;border-top:2px solid #E6DACB;margin:22px 0 14px;" />
+          <p style="margin:0;font-size:12px;color:#5C554C;">
+            Notification envoyée automatiquement depuis Ahluu Bi par l’administration AhluDev.
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  return sendBatchedEmail({
+    recipients: params.recipients,
+    subject,
+    text,
+    html,
+    replyTo: params.replyTo,
+    logLabel: "notification",
+  });
+}
+
+export async function sendAnnouncementEmail(
+  params: SendAnnouncementEmailParams
+): Promise<SendBatchEmailResult> {
   const safeTitle = escapeHtml(params.title);
   const safeContent = escapeHtml(params.content).replace(/\n/g, "<br />");
   const safeAuthor = escapeHtml(params.authorName);
@@ -279,7 +458,7 @@ export async function sendAnnouncementEmail(
           </p>
           <hr style="border:none;border-top:2px solid #E6DACB;margin:22px 0 14px;" />
           <p style="margin:0;font-size:12px;color:#5C554C;">
-            Vous recevez cet email car une annonce a été publiée sur Ahluu Bi.
+            Vous recevez cet email car une annonce a été publiée sur Ahluu Bi par l’administration AhluDev.
           </p>
         </td>
       </tr>
@@ -287,28 +466,12 @@ export async function sendAnnouncementEmail(
   </body>
 </html>`;
 
-  // Send in BCC batches of 50 so emails stay private and SMTP stays fast on serverless
-  let sent = 0;
-  let failed = 0;
-  let lastError: string | null = null;
-  for (let i = 0; i < uniqueEmails.length; i += 50) {
-    const batch = uniqueEmails.slice(i, i + 50);
-    try {
-      await transporter.sendMail({
-        from,
-        to: cfg.user,
-        bcc: batch,
-        subject,
-        text,
-        html,
-      });
-      sent += batch.length;
-    } catch (err) {
-      failed += batch.length;
-      lastError = err instanceof Error ? err.message : "Erreur SMTP lors de l'envoi de l'annonce.";
-      console.error("SMTP announcement send error:", err);
-    }
-  }
-
-  return { configured: true, sent, failed, provider, error: lastError };
+  return sendBatchedEmail({
+    recipients: params.recipients,
+    subject,
+    text,
+    html,
+    replyTo: params.replyTo,
+    logLabel: "announcement",
+  });
 }

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCoordinatorOrAdmin, requireUser } from "@/lib/auth";
-import { safeErrorResponse } from "@/lib/services";
+import { createNotification, getPrimaryAdminEmail, safeErrorResponse } from "@/lib/services";
+import { resolveAppUrl, sendNotificationEmail } from "@/lib/mailer";
 
 export async function GET() {
   const auth = await requireUser();
@@ -87,7 +88,49 @@ export async function POST(req: NextRequest) {
         createdById: auth.user.id,
       },
     });
-    return NextResponse.json({ hackathon }, { status: 201 });
+
+    const recipients = await prisma.user.findMany({
+      where: { status: "ACTIF", id: { not: auth.user.id } },
+      select: { id: true, email: true },
+    });
+    const startLabel = hackathon.startDate.toLocaleDateString("fr-FR", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+    const deadlineLabel = hackathon.registrationDeadline.toLocaleDateString("fr-FR", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+
+    await Promise.all(
+      recipients.map((r) =>
+        createNotification({
+          userId: r.id,
+          type: "SYSTEM",
+          title: `Nouveau hackathon : ${hackathon.name}`,
+          content: `Thème : ${hackathon.theme} · Début le ${startLabel}`,
+          linkUrl: `/hackathons/${hackathon.id}`,
+          sendEmail: false,
+        })
+      )
+    );
+
+    const adminEmail = await getPrimaryAdminEmail();
+    const emailStats = await sendNotificationEmail({
+      recipients: recipients.map((r) => r.email).filter(Boolean),
+      badge: "Nouveau hackathon",
+      badgeColor: "#FF6B1A",
+      title: hackathon.name,
+      metaLine: `Thème : ${hackathon.theme} · Début : ${startLabel} · Inscriptions jusqu’au ${deadlineLabel}`,
+      content: hackathon.description || `Un nouveau hackathon vient d’être ouvert sur Ahluu Bi par ${auth.user.fullName}. Rejoignez ou formez une équipe !`,
+      ctaLabel: "Voir le hackathon",
+      replyTo: adminEmail,
+      appUrl: resolveAppUrl(`/hackathons/${hackathon.id}`, req.nextUrl.origin),
+    });
+
+    return NextResponse.json({ hackathon, emailStats }, { status: 201 });
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });

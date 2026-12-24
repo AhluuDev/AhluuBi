@@ -85,7 +85,12 @@ export default function CalendarPage() {
       body: JSON.stringify({ ...form, poleId: form.poleId || null }),
     });
     if (res.ok) {
-      toast("Événement ajouté au calendrier !");
+      const data = await res.json().catch(() => ({}));
+      if (data.emailStats?.sent > 0) {
+        toast(`Événement ajouté et notifié par email à ${data.emailStats.sent} membre(s) !`);
+      } else {
+        toast("Événement ajouté au calendrier !");
+      }
       setCreateOpen(false);
       setForm({ title: "", description: "", type: "REUNION", startAt: "", poleId: "" });
       load();

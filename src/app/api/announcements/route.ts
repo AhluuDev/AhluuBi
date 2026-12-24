@@ -7,8 +7,8 @@ import {
   ensureAnnouncementSchema,
   resolveAnnouncementExpiresAt,
 } from "@/lib/announcements";
-import { createNotification, safeErrorResponse } from "@/lib/services";
-import { sendAnnouncementEmail } from "@/lib/mailer";
+import { createNotification, getPrimaryAdminEmail, safeErrorResponse } from "@/lib/services";
+import { resolveAppUrl, sendAnnouncementEmail } from "@/lib/mailer";
 
 const createDurationEnum = z.enum(["24h", "3d", "7d", "14d", "30d", "never"]);
 const updateDurationEnum = z.enum(["keep", "24h", "3d", "7d", "14d", "30d", "never"]);
@@ -101,11 +101,12 @@ export async function POST(req: NextRequest) {
           title: `Annonce : ${announcement.title}`,
           content: announcement.content.slice(0, 140),
           linkUrl: "/",
+          sendEmail: false,
         })
       )
     );
 
-    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, "") + "/";
+    const adminEmail = await getPrimaryAdminEmail();
     const emailStats = await sendAnnouncementEmail({
       recipients: recipients.map((r) => r.email).filter(Boolean),
       title: announcement.title,
@@ -113,7 +114,8 @@ export async function POST(req: NextRequest) {
       authorName: auth.user.fullName,
       poleName: announcement.pole?.name || null,
       expiresAt: announcement.expiresAt,
-      appUrl,
+      replyTo: adminEmail,
+      appUrl: resolveAppUrl("/", req.nextUrl.origin),
     });
 
     return NextResponse.json({ announcement, emailStats }, { status: 201 });
