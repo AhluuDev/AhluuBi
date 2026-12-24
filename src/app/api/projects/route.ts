@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
+import { ensureProjectSchema, parseNeededProfiles, sanitizeNeededProfiles } from "@/lib/projects";
 import { computeProgress, slugify } from "@/lib/utils";
 
 const createProjectSchema = z.object({
@@ -16,6 +17,7 @@ const createProjectSchema = z.object({
   leadId: z.string().optional(),
   clientId: z.string().nullable().optional(),
   memberIds: z.array(z.string()).optional(),
+  neededProfiles: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   synopsis: z.string().optional(),
   driveFolderUrl: z.string().optional(),
 });
@@ -24,33 +26,62 @@ export async function GET(req: NextRequest) {
   const auth = await requireUser();
   if ("error" in auth) return auth.error;
 
+  await ensureProjectSchema();
+
   const category = req.nextUrl.searchParams.get("category") || undefined;
   const status = req.nextUrl.searchParams.get("status") || undefined;
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const isAdmin = auth.user.role === "ADMIN";
 
-  const projects = await prisma.project.findMany({
-    where: {
-      ...(isAdmin
-        ? {}
-        : { OR: [{ leadId: auth.user.id }, { members: { some: { userId: auth.user.id } } }] }),
-      ...(category ? { category } : {}),
-      ...(status ? { status } : {}),
-      ...(q ? { OR: [{ name: { contains: q } }, { description: { contains: q } }] } : {}),
-    },
-    include: {
-      lead: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
-      client: { select: { id: true, name: true, company: true } },
-      members: {
-        include: {
-          user: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
-        },
+  const [projects, recruitingRaw] = await Promise.all([
+    prisma.project.findMany({
+      where: {
+        ...(isAdmin
+          ? {}
+          : { OR: [{ leadId: auth.user.id }, { members: { some: { userId: auth.user.id } } }] }),
+        ...(category ? { category } : {}),
+        ...(status ? { status } : {}),
+        ...(q ? { OR: [{ name: { contains: q } }, { description: { contains: q } }] } : {}),
       },
-      tasks: { select: { status: true } },
-      videoProduction: { select: { stage: true, publishDate: true } },
-    },
-    orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
-  });
+      include: {
+        lead: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+        client: { select: { id: true, name: true, company: true } },
+        members: {
+          include: {
+            user: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+          },
+        },
+        tasks: { select: { status: true } },
+        videoProduction: { select: { stage: true, publishDate: true } },
+      },
+      orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+    }),
+    isAdmin
+      ? Promise.resolve([])
+      : prisma.project.findMany({
+          where: {
+            status: { not: "CLOTURE" },
+            neededProfiles: { not: "[]" },
+            NOT: {
+              OR: [{ leadId: auth.user.id }, { members: { some: { userId: auth.user.id } } }],
+            },
+          },
+          select: {
+            id: true,
+            name: true,
+            category: true,
+            status: true,
+            neededProfiles: true,
+            lead: { select: { fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+          },
+          orderBy: { updatedAt: "desc" },
+          take: 12,
+        }),
+  ]);
+
+  const recruitingProjects = recruitingRaw
+    .map((p) => ({ ...p, neededProfiles: parseNeededProfiles(p.neededProfiles) }))
+    .filter((p) => p.neededProfiles.length > 0);
 
   return NextResponse.json({
     projects: projects.map((p) => ({
@@ -62,12 +93,14 @@ export async function GET(req: NextRequest) {
           return [];
         }
       })(),
+      neededProfiles: parseNeededProfiles(p.neededProfiles),
       progress: computeProgress(p.tasks),
       taskCounts: {
         total: p.tasks.length,
         done: p.tasks.filter((t) => t.status === "TERMINEE").length,
       },
     })),
+    recruitingProjects,
   });
 }
 
@@ -76,6 +109,7 @@ export async function POST(req: NextRequest) {
   if ("error" in auth) return auth.error;
 
   try {
+    await ensureProjectSchema();
     const body = await req.json();
     const parsed = createProjectSchema.safeParse(body);
     if (!parsed.success) {
@@ -100,6 +134,7 @@ export async function POST(req: NextRequest) {
     const uniqueMemberIds = Array.from(
       new Set([leadId, auth.user.id, ...(parsed.data.memberIds || [])])
     );
+    const cleanProfiles = sanitizeNeededProfiles(parsed.data.neededProfiles);
 
     const project = await prisma.$transaction(async (tx) => {
       const created = await tx.project.create({
@@ -111,6 +146,7 @@ export async function POST(req: NextRequest) {
           category: parsed.data.category,
           status: "EN_COURS",
           githubUrl: parsed.data.githubUrl || null,
+          neededProfiles: JSON.stringify(cleanProfiles),
           startDate: parsed.data.startDate ? new Date(parsed.data.startDate) : new Date(),
           dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null,
           leadId,
@@ -178,7 +214,10 @@ export async function POST(req: NextRequest) {
         )
     );
 
-    return NextResponse.json({ project }, { status: 201 });
+    return NextResponse.json(
+      { project: { ...project, neededProfiles: cleanProfiles } },
+      { status: 201 }
+    );
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { computeProjectAccess, getProjectAccess, requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
+import { ensureProjectSchema, parseNeededProfiles, sanitizeNeededProfiles } from "@/lib/projects";
 import { computeProgress } from "@/lib/utils";
 
 const updateProjectSchema = z.object({
@@ -14,6 +15,7 @@ const updateProjectSchema = z.object({
     .optional(),
   githubUrl: z.string().max(300).nullable().optional(),
   externalLinks: z.array(z.object({ label: z.string(), url: z.string() })).optional(),
+  neededProfiles: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   startDate: z.string().nullable().optional(),
   dueDate: z.string().nullable().optional(),
   leadId: z.string().optional(),
@@ -63,6 +65,8 @@ export async function GET(
 ) {
   const auth = await requireUser();
   if ("error" in auth) return auth.error;
+
+  await ensureProjectSchema();
 
   const { id } = await context.params;
   const project = await prisma.project.findUnique({
@@ -140,6 +144,7 @@ export async function GET(
           return [];
         }
       })(),
+      neededProfiles: parseNeededProfiles(project.neededProfiles),
       resources: project.resources.map((r) => ({
         ...r,
         tags: (() => {
@@ -171,6 +176,8 @@ export async function PATCH(
 ) {
   const auth = await requireUser();
   if ("error" in auth) return auth.error;
+
+  await ensureProjectSchema();
 
   const { id } = await context.params;
   const access = await getProjectAccess(auth.user, id);
@@ -231,6 +238,7 @@ export async function PATCH(
       parsed.data.status !== undefined ||
       parsed.data.githubUrl !== undefined ||
       parsed.data.externalLinks !== undefined ||
+      parsed.data.neededProfiles !== undefined ||
       parsed.data.startDate !== undefined ||
       parsed.data.dueDate !== undefined ||
       parsed.data.leadId !== undefined ||
@@ -373,6 +381,11 @@ export async function PATCH(
     if (parsed.data.githubUrl !== undefined) updateData.githubUrl = parsed.data.githubUrl || null;
     if (parsed.data.externalLinks !== undefined) {
       updateData.externalLinks = JSON.stringify(parsed.data.externalLinks);
+    }
+    if (parsed.data.neededProfiles !== undefined) {
+      updateData.neededProfiles = JSON.stringify(
+        sanitizeNeededProfiles(parsed.data.neededProfiles)
+      );
     }
     if (parsed.data.startDate !== undefined) {
       updateData.startDate = parsed.data.startDate ? new Date(parsed.data.startDate) : null;

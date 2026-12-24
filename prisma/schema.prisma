@@ -169,6 +169,7 @@ model Project {
   coverUrl              String?
   githubUrl             String?
   externalLinks         String    @default("[]") // JSON {label,url}[]
+  neededProfiles        String    @default("[]") // JSON string[]
   startDate             DateTime?
   dueDate               DateTime?
   leadId                String

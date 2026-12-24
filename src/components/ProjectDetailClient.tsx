@@ -22,11 +22,14 @@ import {
   LayoutGrid,
   Info,
   Flag,
+  UserSearch,
+  Pencil,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
 import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
+import { NeededProfilesInput } from "@/components/NeededProfilesInput";
 import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { TaskModal } from "@/components/TaskModal";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -51,6 +54,7 @@ interface ProjectDetail {
   status: string;
   githubUrl: string | null;
   externalLinks: { label: string; url: string }[];
+  neededProfiles?: string[];
   startDate: string | null;
   dueDate: string | null;
   progress: number;
@@ -144,6 +148,10 @@ export function ProjectDetailClient() {
   const [allMembers, setAllMembers] = useState<{ id: string; fullName: string; pseudo: string }[]>([]);
   const [newMemberId, setNewMemberId] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("COLLABORATEUR");
+
+  // Needed profiles editing
+  const [editingProfiles, setEditingProfiles] = useState(false);
+  const [profilesDraft, setProfilesDraft] = useState<string[]>([]);
 
   // Phase form
   const [phaseName, setPhaseName] = useState("");
@@ -606,6 +614,78 @@ export function ProjectDetailClient() {
                   ))}
                 </div>
               </div>
+
+              {((project.neededProfiles && project.neededProfiles.length > 0) || perms.canManage) && (
+                <div className="brut-card p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-lg font-bold inline-flex items-center gap-2">
+                      <UserSearch size={18} strokeWidth={2.1} />
+                      Profils recherchés
+                    </h2>
+                    {perms.canManage && !editingProfiles && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfilesDraft(project.neededProfiles || []);
+                          setEditingProfiles(true);
+                        }}
+                        className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-tint transition-colors"
+                        title="Modifier les profils recherchés"
+                        aria-label="Modifier les profils recherchés"
+                      >
+                        <Pencil size={13} strokeWidth={2.2} />
+                      </button>
+                    )}
+                  </div>
+                  {editingProfiles ? (
+                    <div className="space-y-3">
+                      <NeededProfilesInput
+                        value={profilesDraft}
+                        onChange={setProfilesDraft}
+                        category={project.category}
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingProfiles(false)}
+                          className="brut-btn brut-btn-sec brut-btn-sm"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await patchProject(
+                              { neededProfiles: profilesDraft },
+                              "Profils recherchés mis à jour !"
+                            );
+                            invalidateCached("projects:");
+                            setEditingProfiles(false);
+                          }}
+                          className="brut-btn brut-btn-sm"
+                        >
+                          Enregistrer
+                        </button>
+                      </div>
+                    </div>
+                  ) : project.neededProfiles && project.neededProfiles.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {project.neededProfiles.map((prof) => (
+                        <span
+                          key={prof}
+                          className="text-xs font-bold px-2.5 py-1 rounded-full bg-yel border-2 border-ink"
+                        >
+                          {prof}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-mute">
+                      Aucun profil recherché défini. Cliquez sur le crayon pour indiquer les compétences souhaitées.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {project.externalLinks.length > 0 && (
                 <div className="brut-card-flat bg-white p-5 space-y-2.5">

@@ -2,12 +2,22 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Github, Video, Users, Calendar } from "lucide-react";
+import { Plus, Search, Github, Video, Users, Calendar, UserSearch } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CardGridSkeleton, CategoryTag, EmptyState, Modal } from "@/components/Brand";
-import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
+import { NeededProfilesInput } from "@/components/NeededProfilesInput";
+import { getCached, invalidateCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { formatDayMonth, PROJECT_STATUS_LABELS } from "@/lib/utils";
+
+interface RecruitingProject {
+  id: string;
+  name: string;
+  category: string;
+  status: string;
+  neededProfiles: string[];
+  lead: { fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null };
+}
 
 interface ProjectItem {
   id: string;
@@ -16,6 +26,7 @@ interface ProjectItem {
   category: string;
   status: string;
   githubUrl: string | null;
+  neededProfiles?: string[];
   dueDate: string | null;
   progress: number;
   taskCounts: { total: number; done: number };
@@ -33,6 +44,7 @@ export default function ProjectsPage() {
   const debouncedQ = useDebouncedValue(q, 220);
   const initialCache = getCached<ProjectItem[]>("projects:");
   const [projects, setProjects] = useState<ProjectItem[]>(initialCache || []);
+  const [recruitingProjects, setRecruitingProjects] = useState<RecruitingProject[]>([]);
   const [loading, setLoading] = useState(!initialCache);
   const [createOpen, setCreateOpen] = useState(false);
   const [members, setMembers] = useState<{ id: string; fullName: string }[]>([]);
@@ -46,6 +58,7 @@ export default function ProjectsPage() {
     driveFolderUrl: "",
     dueDate: "",
     leadId: "",
+    neededProfiles: [] as string[],
   });
 
   const reqSeqRef = useRef(0);
@@ -71,6 +84,7 @@ export default function ProjectsPage() {
       const list = data.projects || [];
       setCached(cacheKey, list);
       setProjects(list);
+      setRecruitingProjects(data.recruitingProjects || []);
     }
     setLoading(false);
   }, [category, status, debouncedQ]);
@@ -105,6 +119,7 @@ export default function ProjectsPage() {
       return;
     }
     toast("Projet créé avec son canal privé !");
+    invalidateCached("projects:");
     setCreateOpen(false);
     setForm({
       name: "",
@@ -115,6 +130,7 @@ export default function ProjectsPage() {
       driveFolderUrl: "",
       dueDate: "",
       leadId: user?.id || "",
+      neededProfiles: [],
     });
     loadProjects();
   }
@@ -185,6 +201,46 @@ export default function ProjectsPage() {
           </select>
         </div>
 
+        {!loading && recruitingProjects.length > 0 && (
+          <section className="brut-announce space-y-3">
+            <div className="flex items-center gap-2">
+              <UserSearch size={18} strokeWidth={2.2} />
+              <h2 className="text-[16px] font-bold">
+                Projets qui recherchent des profils ({recruitingProjects.length})
+              </h2>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {recruitingProjects.map((rp) => (
+                <div
+                  key={rp.id}
+                  className="bg-white border-2 border-ink rounded-xl p-3.5 space-y-2 shadow-brut-sm"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <CategoryTag category={rp.category} />
+                    <span className="text-[11px] font-semibold text-mute">
+                      @{rp.lead.pseudo}
+                    </span>
+                  </div>
+                  <p className="font-bold text-sm">{rp.name}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {rp.neededProfiles.map((prof) => (
+                      <span
+                        key={prof}
+                        className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint border border-ink"
+                      >
+                        {prof}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-mute">
+                    Contacte <b>{rp.lead.fullName}</b> dans la messagerie pour rejoindre ce projet.
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {loading ? (
           <CardGridSkeleton />
         ) : projects.length === 0 ? (
@@ -223,6 +279,24 @@ export default function ProjectsPage() {
                     <p className="text-sm text-mute mt-2 line-clamp-2">
                       {p.description || "Aucune description renseignée."}
                     </p>
+                    {p.neededProfiles && p.neededProfiles.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-3">
+                        {p.neededProfiles.slice(0, 4).map((prof) => (
+                          <span
+                            key={prof}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-yel/75 border border-ink"
+                          >
+                            <UserSearch size={10} strokeWidth={2.4} />
+                            {prof}
+                          </span>
+                        ))}
+                        {p.neededProfiles.length > 4 && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint border border-ink">
+                            +{p.neededProfiles.length - 4}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-3 pt-3 border-t border-line">
@@ -358,6 +432,18 @@ export default function ProjectsPage() {
               onChange={(e) => setForm({ ...form, objectives: e.target.value })}
               placeholder="Critères de réussite attendus..."
             />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1">Profils recherchés</label>
+            <NeededProfilesInput
+              value={form.neededProfiles}
+              onChange={(next) => setForm({ ...form, neededProfiles: next })}
+              category={form.category}
+            />
+            <p className="text-xs text-mute mt-1">
+              Visible sur la fiche du projet et auprès des autres membres pour qu’ils puissent se proposer.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
