@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireUser } from "@/lib/auth";
+import { requireUser, type SafeUser } from "@/lib/auth";
 import { emitRealtime } from "@/lib/events";
 import { notifyMentions, safeErrorResponse } from "@/lib/services";
 
-async function canAccessChannel(userId: string, role: string, channelId: string) {
+async function canAccessChannel(user: SafeUser, channelId: string) {
   const ch = await prisma.channel.findUnique({
     where: { id: channelId },
     include: {
@@ -14,19 +14,30 @@ async function canAccessChannel(userId: string, role: string, channelId: string)
     },
   });
   if (!ch) return null;
+  if (user.role === "EXTERNE") {
+    if (
+      ch.type === "PROJECT" &&
+      ch.projectId &&
+      ch.projectId === user.guestProjectId &&
+      ch.project?.status !== "CLOTURE"
+    ) {
+      return ch;
+    }
+    return false;
+  }
   if (ch.type === "GENERAL" || ch.type === "POLE" || ch.type === "TEAM") return ch;
   if (
     (ch.type === "PROJECT" || ch.type === "HACKATHON") &&
-    (role === "ADMIN" || ch.project?.members.some((m) => m.userId === userId))
+    (user.role === "ADMIN" || ch.project?.members.some((m) => m.userId === user.id))
   ) {
     return ch;
   }
-  if (ch.members.some((m) => m.userId === userId)) return ch;
+  if (ch.members.some((m) => m.userId === user.id)) return ch;
   return false;
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   const channelId = req.nextUrl.searchParams.get("channelId");
@@ -35,7 +46,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "channelId requis." }, { status: 400 });
   }
 
-  const access = await canAccessChannel(auth.user.id, auth.user.role, channelId);
+  const access = await canAccessChannel(auth.user, channelId);
   if (access === null) return NextResponse.json({ error: "Canal introuvable." }, { status: 404 });
   if (access === false) return NextResponse.json({ error: "Accès refusé à ce canal." }, { status: 403 });
 
@@ -97,7 +108,7 @@ const sendMessageSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   try {
@@ -112,7 +123,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Le message est vide." }, { status: 400 });
     }
 
-    const access = await canAccessChannel(auth.user.id, auth.user.role, parsed.data.channelId);
+    const access = await canAccessChannel(auth.user, parsed.data.channelId);
     if (access === null) return NextResponse.json({ error: "Canal introuvable." }, { status: 404 });
     if (access === false) return NextResponse.json({ error: "Accès refusé à ce canal." }, { status: 403 });
 
@@ -154,12 +165,17 @@ export async function POST(req: NextRequest) {
     });
 
     if (hasContent) {
+      const allowedUserIds =
+        access.type === "PROJECT" && access.project
+          ? access.project.members.map((m) => m.userId)
+          : undefined;
       await notifyMentions({
         text: created.content,
         authorId: auth.user.id,
         authorName: auth.user.fullName,
         title: `Mention dans #${access.name}`,
-        linkUrl: `/messages?channel=${access.id}`,
+        linkUrl: access.projectId ? `/projects/${access.projectId}` : `/messages?channel=${access.id}`,
+        allowedUserIds,
       });
     }
 
@@ -172,7 +188,7 @@ export async function POST(req: NextRequest) {
 
 // PATCH: toggle emoji reaction OR pin/unpin message (Admin/Coordinateur)
 export async function PATCH(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   try {
@@ -187,7 +203,7 @@ export async function PATCH(req: NextRequest) {
     const msg = await prisma.message.findUnique({ where: { id: messageId } });
     if (!msg) return NextResponse.json({ error: "Message introuvable." }, { status: 404 });
 
-    const access = await canAccessChannel(auth.user.id, auth.user.role, msg.channelId);
+    const access = await canAccessChannel(auth.user, msg.channelId);
     if (!access) return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
 
     if (togglePin) {
@@ -233,7 +249,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   const id = req.nextUrl.searchParams.get("id");
@@ -241,6 +257,11 @@ export async function DELETE(req: NextRequest) {
 
   const msg = await prisma.message.findUnique({ where: { id } });
   if (!msg) return NextResponse.json({ error: "Message introuvable." }, { status: 404 });
+
+  if (auth.user.role === "EXTERNE") {
+    const access = await canAccessChannel(auth.user, msg.channelId);
+    if (!access) return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+  }
 
   if (msg.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
     return NextResponse.json({ error: "Permission insuffisante." }, { status: 403 });

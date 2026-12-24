@@ -90,6 +90,14 @@ export function CategoryTag({ category }: { category: string }) {
       </span>
     );
   }
+  if (category === "COLLABORATION") {
+    return (
+      <span className="brut-tag bg-[#EBD9FF]">
+        <i className="brut-tag-dot bg-[#6D28D9]" />
+        Collaboration
+      </span>
+    );
+  }
   return (
     <span className="brut-tag">
       <i className="brut-tag-dot bg-mute" />

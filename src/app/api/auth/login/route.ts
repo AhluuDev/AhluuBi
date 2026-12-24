@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { createSession, verifyPassword, serializeUser, USER_RELATIONS_INCLUDE } from "@/lib/auth";
-import { gmailSchema } from "@/lib/validation";
+import { createSession, ensureGuestSchema, verifyPassword, serializeUser, USER_RELATIONS_INCLUDE } from "@/lib/auth";
 
 const loginSchema = z.object({
-  email: gmailSchema,
+  email: z.string().trim().toLowerCase().email("Adresse email invalide."),
   password: z.string().min(1, "Mot de passe requis."),
 });
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureGuestSchema();
     const body = await req.json();
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {

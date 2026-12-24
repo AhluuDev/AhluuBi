@@ -20,6 +20,7 @@ export interface ClientUser {
   status: string;
   isCommunityManager: boolean;
   isClientManager: boolean;
+  guestProjectId?: string | null;
   poleId: string | null;
   pole: { id: string; slug: string; name: string; color: string; softBg: string } | null;
   poles: { id: string; slug: string; name: string; color: string; softBg: string }[];
@@ -35,6 +36,8 @@ export interface ToastItem {
 interface AuthContextValue {
   user: ClientUser | null;
   loading: boolean;
+  guestProjectClosed: boolean;
+  guestProjectName: string | null;
   unreadNotifications: number;
   setUnreadNotifications: React.Dispatch<React.SetStateAction<number>>;
   navBadges: Record<string, boolean>;
@@ -47,6 +50,8 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   user: null,
   loading: true,
+  guestProjectClosed: false,
+  guestProjectName: null,
   unreadNotifications: 0,
   setUnreadNotifications: () => {},
   navBadges: {},
@@ -127,6 +132,8 @@ function computeNavBadges(
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<ClientUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [guestProjectClosed, setGuestProjectClosed] = useState(false);
+  const [guestProjectName, setGuestProjectName] = useState<string | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [badgeSnapshot, setBadgeSnapshot] = useState<NavBadgeSnapshot | null>(null);
   const [seenMap, setSeenMap] = useState<Record<string, string>>({});
@@ -147,7 +154,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshNavBadges = useCallback(async () => {
-    if (!user?.id) return;
+    if (!user?.id || user.role === "EXTERNE") return;
     try {
       const res = await fetch("/api/nav-badges", { cache: "no-store" });
       if (!res.ok) return;
@@ -186,9 +193,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setClientCacheOwner(data.user?.id || null);
         setUser(data.user);
         setUnreadNotifications(data.unreadNotifications || 0);
+        setGuestProjectClosed(Boolean(data.guestProjectClosed));
+        setGuestProjectName(data.guestProjectName || null);
       } else {
         clearClientCache();
         setUser(null);
+        setGuestProjectClosed(false);
+        setGuestProjectName(null);
       }
     } catch {
       setUser(null);
@@ -205,7 +216,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!loading && !user && !isPublic) {
       router.replace("/login");
     }
-  }, [loading, user, isPublic, router]);
+    if (!loading && user?.role === "EXTERNE" && user.guestProjectId) {
+      const targetPath = `/projects/${user.guestProjectId}`;
+      const isAuthFree = AUTH_FREE_PATHS.some((p) => pathname?.startsWith(p));
+      if (!isAuthFree && pathname !== targetPath) {
+        router.replace(targetPath);
+      }
+    }
+  }, [loading, user, isPublic, pathname, router]);
 
   // Mark visited section as seen immediately on navigation
   useEffect(() => {
@@ -238,7 +256,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Fetch badges on login and poll every 30s (also refreshes unread bell count)
   useEffect(() => {
-    if (!user?.id) {
+    if (!user?.id || user.role === "EXTERNE") {
       setBadgeSnapshot(null);
       setSeenMap({});
       setNavBadges({});
@@ -260,12 +278,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [user?.id, refreshNavBadges]);
+  }, [user?.id, user?.role, refreshNavBadges]);
 
   const logout = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     clearClientCache();
     setUser(null);
+    setGuestProjectClosed(false);
+    setGuestProjectName(null);
     setUnreadNotifications(0);
     setBadgeSnapshot(null);
     setSeenMap({});
@@ -278,6 +298,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         loading,
+        guestProjectClosed,
+        guestProjectName,
         unreadNotifications,
         setUnreadNotifications,
         navBadges,

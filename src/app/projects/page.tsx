@@ -170,6 +170,7 @@ export default function ProjectsPage() {
               { value: "", label: "Tous" },
               { value: "DEVELOPPEMENT", label: "Développement" },
               { value: "AUDIOVISUEL", label: "Audiovisuel" },
+              { value: "COLLABORATION", label: "Collaboration" },
               { value: "CLIENT", label: "Client" },
               { value: "INTERNE", label: "Interne" },
             ].map((opt) => (
@@ -347,7 +348,7 @@ export default function ProjectsPage() {
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
                       <Users size={13} className="text-mute" />
                       <span className="text-mute">
-                        {p.category === "DEVELOPPEMENT"
+                        {p.category === "DEVELOPPEMENT" || p.category === "COLLABORATION"
                           ? "Scrum Master"
                           : p.category === "AUDIOVISUEL"
                           ? "Chef de vidéo"
@@ -392,6 +393,7 @@ export default function ProjectsPage() {
               >
                 <option value="DEVELOPPEMENT">Développement</option>
                 <option value="AUDIOVISUEL">Audiovisuel</option>
+                <option value="COLLABORATION">Collaboration (invités externes)</option>
                 <option value="CLIENT">Client</option>
                 <option value="INTERNE">Interne</option>
               </select>

@@ -42,7 +42,7 @@ const useIsomorphicLayoutEffect =
 let cachedSidebarCollapsed: boolean | null = null;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, loading, unreadNotifications, navBadges, logout } = useAuth();
+  const { user, loading, guestProjectClosed, guestProjectName, unreadNotifications, navBadges, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -157,25 +157,56 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const canAccessCommunity = user.isCommunityManager || user.role === "ADMIN";
-  const canAccessClients = user.isClientManager || user.role === "ADMIN";
-  const isAdmin = user.role === "ADMIN";
+  const isExternal = user.role === "EXTERNE";
 
-  const mainNav = [
-    { href: "/", label: "Accueil", icon: Home, exact: true },
-    { href: "/projects", label: "Projets", icon: Folder },
-    { href: "/tasks", label: "Tâches", icon: CheckSquare },
-    { href: "/teams", label: "Équipes", icon: Users },
-    { href: "/messages", label: "Messagerie", icon: MessageSquare },
-    { href: "/resources", label: "Ressources", icon: BookOpen },
-    { href: "/directory", label: "Annuaire", icon: UserCircle },
-  ];
+  if (isExternal && guestProjectClosed) {
+    return (
+      <div className="min-h-screen bg-bg flex items-center justify-center p-4">
+        <div className="brut-card w-full max-w-[460px] p-7 text-center space-y-4">
+          <div className="flex justify-center">
+            <AhluuLogo size={44} />
+          </div>
+          <h1 className="text-xl font-bold">Accès clôturé</h1>
+          <p className="text-sm text-mute">
+            {guestProjectName
+              ? `Le projet « ${guestProjectName} » est clôturé. Votre accès collaborateur externe est désormais fermé.`
+              : "Le projet associé à votre invitation est clôturé ou introuvable. Votre accès externe est fermé."}
+          </p>
+          <div className="pt-2">
+            <button type="button" onClick={logout} className="brut-btn">
+              <LogOut size={16} /> Se déconnecter
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-  const extraNav = [
-    { href: "/ideas", label: "Boîte à idées", icon: Lightbulb },
-    { href: "/hackathons", label: "Hackathons", icon: Trophy },
-    { href: "/calendar", label: "Calendrier", icon: Calendar },
-  ];
+  const canAccessCommunity = !isExternal && (user.isCommunityManager || user.role === "ADMIN");
+  const canAccessClients = !isExternal && (user.isClientManager || user.role === "ADMIN");
+  const isAdmin = !isExternal && user.role === "ADMIN";
+
+  const mainNav = isExternal
+    ? user.guestProjectId
+      ? [{ href: `/projects/${user.guestProjectId}`, label: "Projet", icon: Folder, exact: true }]
+      : []
+    : [
+        { href: "/", label: "Accueil", icon: Home, exact: true },
+        { href: "/projects", label: "Projets", icon: Folder },
+        { href: "/tasks", label: "Tâches", icon: CheckSquare },
+        { href: "/teams", label: "Équipes", icon: Users },
+        { href: "/messages", label: "Messagerie", icon: MessageSquare },
+        { href: "/resources", label: "Ressources", icon: BookOpen },
+        { href: "/directory", label: "Annuaire", icon: UserCircle },
+      ];
+
+  const extraNav = isExternal
+    ? []
+    : [
+        { href: "/ideas", label: "Boîte à idées", icon: Lightbulb },
+        { href: "/hackathons", label: "Hackathons", icon: Trophy },
+        { href: "/calendar", label: "Calendrier", icon: Calendar },
+      ];
 
   const isActive = (href: string, exact?: boolean) =>
     exact ? pathname === href : pathname?.startsWith(href);
@@ -252,12 +283,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           renderNavItem(item.href, item.label, item.icon, isCompact, item.exact)
         )}
 
-        {isCompact ? (
-          <div className="my-2.5 mx-2 border-t-2 border-line" />
-        ) : (
-          <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">Collectif</p>
+        {extraNav.length > 0 && (
+          <>
+            {isCompact ? (
+              <div className="my-2.5 mx-2 border-t-2 border-line" />
+            ) : (
+              <p className="text-[12px] text-mute font-semibold px-3 pt-4 pb-1">Collectif</p>
+            )}
+            {extraNav.map((item) => renderNavItem(item.href, item.label, item.icon, isCompact))}
+          </>
         )}
-        {extraNav.map((item) => renderNavItem(item.href, item.label, item.icon, isCompact))}
 
         {(canAccessCommunity || canAccessClients || isAdmin) && (
           <>
@@ -381,28 +416,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="brand font-bold text-base">Ahluu Bi</span>
           </Link>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            aria-label="Rechercher"
-            className="p-2 rounded-lg border-2 border-ink bg-white"
-          >
-            <Search size={16} />
-          </button>
-          <Link
-            href="/notifications"
-            aria-label="Notifications"
-            className="relative p-2 rounded-lg border-2 border-ink bg-white"
-          >
-            <Bell size={16} />
-            {unreadNotifications > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-hi text-white text-[10px] font-bold flex items-center justify-center border border-ink">
-                {unreadNotifications > 9 ? "9+" : unreadNotifications}
-              </span>
-            )}
-          </Link>
-        </div>
+        {!isExternal && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Rechercher"
+              className="p-2 rounded-lg border-2 border-ink bg-white"
+            >
+              <Search size={16} />
+            </button>
+            <Link
+              href="/notifications"
+              aria-label="Notifications"
+              className="relative p-2 rounded-lg border-2 border-ink bg-white"
+            >
+              <Bell size={16} />
+              {unreadNotifications > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-hi text-white text-[10px] font-bold flex items-center justify-center border border-ink">
+                  {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                </span>
+              )}
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* Mobile Drawer */}

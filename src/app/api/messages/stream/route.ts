@@ -13,6 +13,10 @@ export async function GET(req: NextRequest) {
 
   const channelId = req.nextUrl.searchParams.get("channelId") || null;
 
+  if (user.role === "EXTERNE" && !channelId) {
+    return new Response("Forbidden", { status: 403 });
+  }
+
   // Authorize channel subscription if a specific channelId is requested
   if (channelId) {
     const channel = await prisma.channel.findUnique({
@@ -21,6 +25,8 @@ export async function GET(req: NextRequest) {
         members: { where: { userId: user.id }, select: { userId: true } },
         project: {
           select: {
+            id: true,
+            status: true,
             leadId: true,
             members: { where: { userId: user.id }, select: { userId: true } },
           },
@@ -39,17 +45,27 @@ export async function GET(req: NextRequest) {
     if (!channel) {
       return new Response("Not Found", { status: 404 });
     }
-    const isAdmin = user.role === "ADMIN";
-    const isPublicChannel = ["GENERAL", "POLE", "TEAM"].includes(channel.type) && !channel.isPrivate;
-    const isChannelMember = channel.members.length > 0;
-    const isProjectMember =
-      channel.project && (channel.project.leadId === user.id || channel.project.members.length > 0);
-    const isHackathonMember =
-      channel.hackathonTeam &&
-      (channel.hackathonTeam.captainId === user.id || channel.hackathonTeam.members.length > 0);
+    if (user.role === "EXTERNE") {
+      const allowed =
+        channel.type === "PROJECT" &&
+        channel.project?.id === user.guestProjectId &&
+        channel.project?.status !== "CLOTURE";
+      if (!allowed) {
+        return new Response("Forbidden", { status: 403 });
+      }
+    } else {
+      const isAdmin = user.role === "ADMIN";
+      const isPublicChannel = ["GENERAL", "POLE", "TEAM"].includes(channel.type) && !channel.isPrivate;
+      const isChannelMember = channel.members.length > 0;
+      const isProjectMember =
+        channel.project && (channel.project.leadId === user.id || channel.project.members.length > 0);
+      const isHackathonMember =
+        channel.hackathonTeam &&
+        (channel.hackathonTeam.captainId === user.id || channel.hackathonTeam.members.length > 0);
 
-    if (!isAdmin && !isPublicChannel && !isChannelMember && !isProjectMember && !isHackathonMember) {
-      return new Response("Forbidden", { status: 403 });
+      if (!isAdmin && !isPublicChannel && !isChannelMember && !isProjectMember && !isHackathonMember) {
+        return new Response("Forbidden", { status: 403 });
+      }
     }
   }
 

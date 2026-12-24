@@ -5,7 +5,7 @@ import { getProjectAccess, requireUser } from "@/lib/auth";
 import { logActivity, safeErrorResponse } from "@/lib/services";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
@@ -15,6 +15,16 @@ export async function GET(req: NextRequest) {
   const projectId = req.nextUrl.searchParams.get("projectId") || undefined;
   const favoritesOnly = req.nextUrl.searchParams.get("favorites") === "true";
   const isAdmin = auth.user.role === "ADMIN";
+
+  if (auth.user.role === "EXTERNE") {
+    if (!projectId || projectId !== auth.user.guestProjectId) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+    }
+    const access = await getProjectAccess(auth.user, projectId);
+    if (!access.canView) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+    }
+  }
 
   const resources = await prisma.resource.findMany({
     where: {
@@ -88,7 +98,7 @@ const createResourceSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   try {
@@ -98,12 +108,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
     }
 
+    if (
+      auth.user.role === "EXTERNE" &&
+      (!parsed.data.projectId || parsed.data.projectId !== auth.user.guestProjectId)
+    ) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+    }
+
     if (parsed.data.projectId) {
       const access = await getProjectAccess(auth.user, parsed.data.projectId);
       if (!access.canEdit) {
         return NextResponse.json({ error: "Permission insuffisante sur ce projet." }, { status: 403 });
       }
     }
+
+    const forcePrivate = auth.user.role === "EXTERNE";
 
     const resource = await prisma.resource.create({
       data: {
@@ -118,10 +137,10 @@ export async function POST(req: NextRequest) {
         mimeType: parsed.data.mimeType || null,
         externalUrl: parsed.data.externalUrl || null,
         noteContent: parsed.data.noteContent || null,
-        teamId: parsed.data.teamId || null,
+        teamId: forcePrivate ? null : parsed.data.teamId || null,
         projectId: parsed.data.projectId || null,
-        hackathonTeamId: parsed.data.hackathonTeamId || null,
-        isPublicToGroup: parsed.data.isPublicToGroup,
+        hackathonTeamId: forcePrivate ? null : parsed.data.hackathonTeamId || null,
+        isPublicToGroup: forcePrivate ? false : parsed.data.isPublicToGroup,
         authorId: auth.user.id,
       },
       include: {

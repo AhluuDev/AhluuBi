@@ -95,6 +95,7 @@ export const ROLE_LABELS: Record<string, string> = {
   ADMIN: "Administrateur",
   COORDINATEUR: "Coordinateur",
   MEMBRE: "Membre",
+  EXTERNE: "Invité externe",
 };
 
 export const PROJECT_CATEGORY_LABELS: Record<string, string> = {
@@ -102,7 +103,14 @@ export const PROJECT_CATEGORY_LABELS: Record<string, string> = {
   AUDIOVISUEL: "Audiovisuel",
   CLIENT: "Client",
   INTERNE: "Interne",
+  COLLABORATION: "Collaboration",
 };
+
+export function getLeadRoleForCategory(category: string): string {
+  if (category === "DEVELOPPEMENT" || category === "COLLABORATION") return "SCRUM_MASTER";
+  if (category === "AUDIOVISUEL") return "CHEF_VIDEO";
+  return "RESPONSABLE";
+}
 
 export const PROJECT_STATUS_LABELS: Record<string, string> = {
   EN_PREPARATION: "En préparation",

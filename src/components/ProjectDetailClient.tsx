@@ -24,6 +24,7 @@ import {
   Flag,
   UserSearch,
   Pencil,
+  Mail,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
@@ -124,7 +125,7 @@ const KANBAN_COLS = [
 export function ProjectDetailClient() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { user, toast } = useAuth();
+  const { user, refreshUser, toast } = useAuth();
   const cachedProj = id
     ? getCached<{
         project: ProjectDetail;
@@ -148,6 +149,16 @@ export function ProjectDetailClient() {
   const [allMembers, setAllMembers] = useState<{ id: string; fullName: string; pseudo: string }[]>([]);
   const [newMemberId, setNewMemberId] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("COLLABORATEUR");
+
+  // External guest invitation (COLLABORATION projects)
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteName, setInviteName] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviting, setInviting] = useState(false);
+  const [pendingInvites, setPendingInvites] = useState<
+    { id: string; fullName: string; email: string; expiresAt: string }[]
+  >([]);
+  const [lastInviteLink, setLastInviteLink] = useState<string | null>(null);
 
   // Needed profiles editing
   const [editingProfiles, setEditingProfiles] = useState(false);
@@ -175,6 +186,9 @@ export function ProjectDetailClient() {
     const res = await fetch(`/api/projects/${id}`, { cache: "no-store" });
     const data = await res.json();
     if (!res.ok) {
+      if (data.closedForGuest) {
+        refreshUser();
+      }
       setError(data.error || "Projet inaccessible.");
       setLoading(false);
       return;
@@ -329,6 +343,64 @@ export function ProjectDetailClient() {
     }
   }
 
+  const loadPendingInvites = useCallback(async () => {
+    if (!id) return;
+    const res = await fetch(`/api/projects/${id}/invite`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setPendingInvites(data.invitations || []);
+    }
+  }, [id]);
+
+  function openInviteModal() {
+    setInviteName("");
+    setInviteEmail("");
+    setLastInviteLink(null);
+    setInviteOpen(true);
+    loadPendingInvites();
+  }
+
+  async function submitExternalInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (inviting) return;
+    setInviting(true);
+    setLastInviteLink(null);
+    try {
+      const res = await fetch(`/api/projects/${id}/invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fullName: inviteName, email: inviteEmail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Impossible d'envoyer l'invitation.", "error");
+        return;
+      }
+      if (data.emailSent) {
+        toast(`Invitation envoyée par email à ${inviteEmail} !`);
+      } else {
+        setLastInviteLink(data.inviteUrl || null);
+        toast("Lien d'invitation généré (SMTP non envoyé).");
+      }
+      setInviteName("");
+      setInviteEmail("");
+      loadPendingInvites();
+    } finally {
+      setInviting(false);
+    }
+  }
+
+  async function revokeExternalInvite(inviteId: string) {
+    const res = await fetch(
+      `/api/projects/${id}/invite?inviteId=${encodeURIComponent(inviteId)}`,
+      { method: "DELETE" }
+    );
+    if (res.ok) {
+      toast("Invitation révoquée.");
+      setPendingInvites((prev) => prev.filter((inv) => inv.id !== inviteId));
+    }
+  }
+
   if (loading) return <AppShell><div className="p-5 sm:p-8 w-full"><ListSkeleton count={6} /></div></AppShell>;
   if (error || !project) {
     return (
@@ -336,16 +408,20 @@ export function ProjectDetailClient() {
         <div className="p-8 max-w-xl mx-auto">
           <div className="brut-card p-8 text-center space-y-4">
             <h1 className="text-xl font-bold text-hi">{error || "Projet introuvable"}</h1>
-            <Link href="/projects" className="brut-btn brut-btn-sec">
-              <ArrowLeft size={16} /> Retour aux projets
-            </Link>
+            {user?.role !== "EXTERNE" && (
+              <Link href="/projects" className="brut-btn brut-btn-sec">
+                <ArrowLeft size={16} /> Retour aux projets
+              </Link>
+            )}
           </div>
         </div>
       </AppShell>
     );
   }
 
+  const isExternal = user?.role === "EXTERNE";
   const isAV = project.category === "AUDIOVISUEL";
+  const isCollab = project.category === "COLLABORATION";
   const driveEmbed = getGoogleDriveEmbedUrl(project.videoProduction?.driveFolderUrl);
 
   const tabs = [
@@ -354,7 +430,7 @@ export function ProjectDetailClient() {
     ...(isAV ? [{ key: "video", label: "Production vidéo", icon: Video }] : []),
     { key: "files", label: `Ressources (${project.resources.length})`, icon: FolderOpen },
     { key: "chat", label: "Discussion", icon: MessageSquare },
-    { key: "history", label: "Historique", icon: History },
+    ...(!isExternal ? [{ key: "history", label: "Historique", icon: History }] : []),
   ] as const;
 
   return (
@@ -362,9 +438,11 @@ export function ProjectDetailClient() {
       <div className="p-5 sm:p-8 w-full space-y-6">
         {/* Top bar */}
         <div className="space-y-3">
-          <Link href="/projects" className="inline-flex items-center gap-1.5 text-sm font-semibold text-mute hover:text-ink">
-            <ArrowLeft size={15} /> Tous les projets
-          </Link>
+          {!isExternal && (
+            <Link href="/projects" className="inline-flex items-center gap-1.5 text-sm font-semibold text-mute hover:text-ink">
+              <ArrowLeft size={15} /> Tous les projets
+            </Link>
+          )}
 
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div>
@@ -571,16 +649,27 @@ export function ProjectDetailClient() {
             {/* Right column: Lead + Members */}
             <div className="space-y-5">
               <div className="brut-card p-5 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <h2 className="text-lg font-bold">Participants</h2>
                   {perms.canManage && (
-                    <button
-                      type="button"
-                      onClick={openAddMember}
-                      className="brut-btn brut-btn-sec brut-btn-sm"
-                    >
-                      <UserPlus size={14} /> Ajouter
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {isCollab && !perms.isClosed && (
+                        <button
+                          type="button"
+                          onClick={openInviteModal}
+                          className="brut-btn brut-btn-sm"
+                        >
+                          <Mail size={14} /> Inviter
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={openAddMember}
+                        className="brut-btn brut-btn-sec brut-btn-sm"
+                      >
+                        <UserPlus size={14} /> Ajouter
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="space-y-2.5">
@@ -1189,6 +1278,94 @@ export function ProjectDetailClient() {
           </button>
         </div>
       </Modal>
+      <Modal
+        open={inviteOpen}
+        onClose={() => !inviting && setInviteOpen(false)}
+        title="Inviter un collaborateur externe"
+        subtitle={`Il recevra un lien par email et aura accès uniquement à « ${project.name} » jusqu’à sa clôture.`}
+      >
+        <div className="space-y-4">
+          <form onSubmit={submitExternalInvite} className="space-y-3">
+            <div>
+              <label htmlFor="guest-name" className="block text-sm font-bold mb-1">
+                Nom complet *
+              </label>
+              <input
+                id="guest-name"
+                required
+                className="brut-field"
+                value={inviteName}
+                onChange={(e) => setInviteName(e.target.value)}
+                placeholder="Ex. Aminata Sow"
+              />
+            </div>
+            <div>
+              <label htmlFor="guest-email" className="block text-sm font-bold mb-1">
+                Adresse email *
+              </label>
+              <input
+                id="guest-email"
+                type="email"
+                required
+                className="brut-field"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="ex. aminata@studio.com"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={inviting}
+                onClick={() => setInviteOpen(false)}
+                className="brut-btn brut-btn-sec"
+              >
+                Fermer
+              </button>
+              <button type="submit" disabled={inviting} className="brut-btn">
+                <Mail size={15} />
+                {inviting ? "Envoi..." : "Envoyer l’invitation"}
+              </button>
+            </div>
+          </form>
+
+          {lastInviteLink && (
+            <div className="p-3 rounded-xl border-2 border-ink bg-yel/50 text-xs space-y-1 break-all">
+              <p className="font-bold">Lien d’invitation (à transmettre si l’email n’a pas pu partir) :</p>
+              <p className="font-mono">{lastInviteLink}</p>
+            </div>
+          )}
+
+          {pendingInvites.length > 0 && (
+            <div className="pt-3 border-t border-line space-y-2">
+              <p className="text-xs font-bold text-mute uppercase tracking-wide">
+                Invitations en attente ({pendingInvites.length})
+              </p>
+              {pendingInvites.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-ink bg-bg text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">{inv.fullName}</p>
+                    <p className="text-mute truncate">{inv.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => revokeExternalInvite(inv.id)}
+                    className="p-1.5 rounded-lg hover:bg-[#FFD6E5] text-hi shrink-0"
+                    title="Révoquer l'invitation"
+                    aria-label="Révoquer l'invitation"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
+
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </AppShell>
   );

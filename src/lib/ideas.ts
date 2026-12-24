@@ -19,6 +19,10 @@ export async function ensureIdeaSchema(): Promise<void> {
       ALTER TABLE "Idea"
       ADD COLUMN IF NOT EXISTS "attachment" TEXT
     `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "Idea"
+      ADD COLUMN IF NOT EXISTS "projectCategory" TEXT
+    `);
   } else {
     const cols = (await prisma.$queryRawUnsafe(
       `PRAGMA table_info("Idea")`
@@ -26,6 +30,11 @@ export async function ensureIdeaSchema(): Promise<void> {
     if (!cols.some((c) => c.name === "attachment")) {
       await prisma.$executeRawUnsafe(
         `ALTER TABLE "Idea" ADD COLUMN "attachment" TEXT`
+      );
+    }
+    if (!cols.some((c) => c.name === "projectCategory")) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "Idea" ADD COLUMN "projectCategory" TEXT`
       );
     }
   }

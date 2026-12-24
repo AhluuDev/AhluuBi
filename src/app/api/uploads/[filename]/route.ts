@@ -1,17 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
+import { getProjectAccess, requireUser } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
 import { readUploadedFile } from "@/lib/uploads";
 
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ filename: string }> }
 ) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   const { filename } = await context.params;
   if (!filename || filename.includes("..") || filename.includes("/") || filename.includes("\\")) {
     return NextResponse.json({ error: "Nom de fichier invalide." }, { status: 400 });
+  }
+
+  if (auth.user.role === "EXTERNE") {
+    if (!auth.user.guestProjectId) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+    }
+    const access = await getProjectAccess(auth.user, auth.user.guestProjectId);
+    if (!access.canView) {
+      return NextResponse.json({ error: "Projet clôturé : accès fermé." }, { status: 403 });
+    }
+    const fileUrl = `/api/uploads/${filename}`;
+    const [inRes, inMsg] = await Promise.all([
+      prisma.resource.findFirst({
+        where: { projectId: auth.user.guestProjectId, fileUrl },
+        select: { id: true },
+      }),
+      prisma.message.findFirst({
+        where: {
+          deletedAt: null,
+          channel: { projectId: auth.user.guestProjectId },
+          attachments: { contains: fileUrl },
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (!inRes && !inMsg) {
+      return NextResponse.json({ error: "Accès refusé à ce fichier." }, { status: 403 });
+    }
   }
 
   const file = await readUploadedFile(filename);

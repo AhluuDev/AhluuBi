@@ -16,7 +16,7 @@ const createTaskSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   const projectId = req.nextUrl.searchParams.get("projectId") || undefined;
@@ -25,6 +25,10 @@ export async function GET(req: NextRequest) {
   const priority = req.nextUrl.searchParams.get("priority") || undefined;
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const isAdmin = auth.user.role === "ADMIN";
+
+  if (auth.user.role === "EXTERNE" && (!projectId || projectId !== auth.user.guestProjectId)) {
+    return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+  }
 
   if (projectId) {
     const access = await getProjectAccess(auth.user, projectId);
@@ -66,7 +70,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   try {
@@ -77,6 +81,13 @@ export async function POST(req: NextRequest) {
         { error: parsed.error.issues[0]?.message || "Données invalides." },
         { status: 400 }
       );
+    }
+
+    if (
+      auth.user.role === "EXTERNE" &&
+      (!parsed.data.projectId || parsed.data.projectId !== auth.user.guestProjectId)
+    ) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
     }
 
     let projectAccess: Awaited<ReturnType<typeof getProjectAccess>> | null = null;

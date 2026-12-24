@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
   createSession,
+  ensureGuestSchema,
   generateSecureToken,
   hashPassword,
   hashToken,
@@ -62,6 +63,7 @@ function getInvitePoleIds(invite: { poleId: string | null; poleIds?: string | nu
 
 // GET: admin lists all invitations (+ SMTP status), OR public checks single token via ?token=...
 export async function GET(req: NextRequest) {
+  await ensureGuestSchema();
   const token = req.nextUrl.searchParams.get("token");
   if (token) {
     const invite = await prisma.invitation.findUnique({
@@ -70,6 +72,32 @@ export async function GET(req: NextRequest) {
     });
     if (!invite || invite.acceptedAt || invite.expiresAt < new Date()) {
       return NextResponse.json({ error: "Invitation invalide ou expirée." }, { status: 404 });
+    }
+    if (invite.role === "EXTERNE" && invite.projectId) {
+      const project = await prisma.project.findUnique({
+        where: { id: invite.projectId },
+        select: { id: true, name: true, category: true, status: true },
+      });
+      if (!project || project.status === "CLOTURE") {
+        return NextResponse.json(
+          { error: "Ce projet est clôturé ou introuvable : l'invitation n'est plus active." },
+          { status: 403 }
+        );
+      }
+      return NextResponse.json({
+        invitation: {
+          email: invite.email,
+          fullName: invite.fullName,
+          role: invite.role,
+          project: { id: project.id, name: project.name, category: project.category },
+          pole: null,
+          poles: [],
+          teams: [],
+          isCommunityManager: false,
+          isClientManager: false,
+          suggestedPseudo: slugify(invite.fullName.split(" ")[0] || "invite"),
+        },
+      });
     }
     const poleIds = getInvitePoleIds(invite);
     const teamIds: string[] = safeJsonParse<string[]>(invite.teamIds, []);
@@ -374,6 +402,7 @@ export async function DELETE(req: NextRequest) {
 // PUT: invited member accepts invitation & creates account with 1 or 2 poles
 export async function PUT(req: NextRequest) {
   try {
+    await ensureGuestSchema();
     const body = await req.json();
     const parsed = acceptInviteSchema.safeParse(body);
     if (!parsed.success) {
@@ -388,6 +417,90 @@ export async function PUT(req: NextRequest) {
     });
     if (!invite || invite.acceptedAt || invite.expiresAt < new Date()) {
       return NextResponse.json({ error: "Invitation invalide ou expirée." }, { status: 400 });
+    }
+
+    if (invite.role === "EXTERNE") {
+      if (!invite.projectId) {
+        return NextResponse.json({ error: "Projet associé manquant." }, { status: 400 });
+      }
+      const targetProject = await prisma.project.findUnique({
+        where: { id: invite.projectId },
+        select: { id: true, status: true },
+      });
+      if (!targetProject || targetProject.status === "CLOTURE") {
+        return NextResponse.json(
+          { error: "Ce projet est clôturé ou introuvable : vous ne pouvez plus accepter cette invitation." },
+          { status: 403 }
+        );
+      }
+
+      const existingEmail = await prisma.user.findUnique({ where: { email: invite.email } });
+      if (existingEmail) {
+        return NextResponse.json({ error: "Un compte existe déjà pour cet email." }, { status: 409 });
+      }
+
+      const pseudo = parsed.data.pseudo.trim().toLowerCase();
+      const existingPseudo = await prisma.user.findUnique({ where: { pseudo } });
+      if (existingPseudo) {
+        return NextResponse.json({ error: "Ce pseudo est déjà utilisé." }, { status: 409 });
+      }
+
+      const passwordHash = await hashPassword(parsed.data.password);
+      const avatarColor = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+
+      const newUser = await prisma.$transaction(async (tx) => {
+        const user = await tx.user.create({
+          data: {
+            email: invite.email,
+            passwordHash,
+            fullName: invite.fullName,
+            pseudo,
+            bio: parsed.data.bio || "",
+            skills: JSON.stringify(parsed.data.skills || []),
+            githubUrl: parsed.data.githubUrl || null,
+            avatarColor,
+            role: "EXTERNE",
+            status: "ACTIF",
+            guestProjectId: targetProject.id,
+            poleId: null,
+            isCommunityManager: false,
+            isClientManager: false,
+          },
+          include: USER_RELATIONS_INCLUDE,
+        });
+
+        await tx.projectMember.upsert({
+          where: { projectId_userId: { projectId: targetProject.id, userId: user.id } },
+          create: {
+            projectId: targetProject.id,
+            userId: user.id,
+            projectRole: "COLLABORATEUR",
+          },
+          update: { projectRole: "COLLABORATEUR" },
+        });
+
+        const ch = await tx.channel.findUnique({ where: { projectId: targetProject.id } });
+        if (ch) {
+          await tx.channelMember.upsert({
+            where: { channelId_userId: { channelId: ch.id, userId: user.id } },
+            create: { channelId: ch.id, userId: user.id },
+            update: {},
+          });
+        }
+
+        await tx.invitation.update({
+          where: { id: invite.id },
+          data: { acceptedAt: new Date() },
+        });
+
+        return user;
+      });
+
+      await createSession(newUser.id, req.headers.get("user-agent"));
+      return NextResponse.json(
+        { user: serializeUser(newUser), redirectTo: `/projects/${targetProject.id}` },
+        { status: 201 }
+      );
     }
 
     const pseudo = parsed.data.pseudo.trim().toLowerCase();

@@ -32,10 +32,46 @@ export interface SafeUser {
   status: string;
   isCommunityManager: boolean;
   isClientManager: boolean;
+  guestProjectId: string | null;
   poleId: string | null;
   pole: PoleSummary | null;
   poles: PoleSummary[];
   teams: { id: string; slug: string; name: string; poleId: string }[];
+}
+
+let guestSchemaReady = false;
+
+export async function ensureGuestSchema(): Promise<void> {
+  if (guestSchemaReady) return;
+  const dbUrl = process.env.DATABASE_URL || "";
+  if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "User"
+      ADD COLUMN IF NOT EXISTS "guestProjectId" TEXT
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "Invitation"
+      ADD COLUMN IF NOT EXISTS "projectId" TEXT
+    `);
+  } else {
+    const userCols = (await prisma.$queryRawUnsafe(`PRAGMA table_info("User")`)) as {
+      name: string;
+    }[];
+    if (!userCols.some((c) => c.name === "guestProjectId")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "guestProjectId" TEXT`);
+    }
+    const invCols = (await prisma.$queryRawUnsafe(`PRAGMA table_info("Invitation")`)) as {
+      name: string;
+    }[];
+    if (!invCols.some((c) => c.name === "projectId")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Invitation" ADD COLUMN "projectId" TEXT`);
+    }
+  }
+  guestSchemaReady = true;
+}
+
+export function isExternalUser(user: Pick<SafeUser, "role"> | null | undefined): boolean {
+  return user?.role === "EXTERNE";
 }
 
 export const USER_RELATIONS_INCLUDE = {
@@ -103,6 +139,7 @@ export function serializeUser(user: {
   status: string;
   isCommunityManager: boolean;
   isClientManager: boolean;
+  guestProjectId?: string | null;
   poleId: string | null;
   pole: PoleSummary | null;
   poles?: { pole: PoleSummary }[];
@@ -131,6 +168,7 @@ export function serializeUser(user: {
     status: user.status,
     isCommunityManager: user.isCommunityManager,
     isClientManager: user.isClientManager,
+    guestProjectId: user.guestProjectId ?? null,
     poleId: resolvedPoles[0]?.id ?? user.poleId,
     pole: resolvedPoles[0] ?? user.pole,
     poles: resolvedPoles,
@@ -182,6 +220,7 @@ export async function destroySession() {
 
 export const getCurrentUser = cache(async (): Promise<SafeUser | null> => {
   try {
+    await ensureGuestSchema();
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     if (!token) return null;
@@ -211,10 +250,20 @@ export const getCurrentUser = cache(async (): Promise<SafeUser | null> => {
   }
 });
 
-export async function requireUser(): Promise<{ user: SafeUser } | { error: NextResponse }> {
+export async function requireUser(options?: {
+  allowExternal?: boolean;
+}): Promise<{ user: SafeUser } | { error: NextResponse }> {
   const user = await getCurrentUser();
   if (!user) {
     return { error: NextResponse.json({ error: "Authentification requise." }, { status: 401 }) };
+  }
+  if (!options?.allowExternal && user.role === "EXTERNE") {
+    return {
+      error: NextResponse.json(
+        { error: "Accès réservé aux membres internes du collectif." },
+        { status: 403 }
+      ),
+    };
   }
   return { user };
 }
@@ -272,6 +321,7 @@ export async function requireClientAccess(): Promise<{ user: SafeUser } | { erro
 
 export function computeProjectAccess<
   T extends {
+    id?: string;
     leadId: string;
     status: string;
     members: { userId: string; projectRole: string }[];
@@ -290,6 +340,33 @@ export function computeProjectAccess<
     };
   }
 
+  const isClosed = project.status === "CLOTURE";
+  if (user.role === "EXTERNE") {
+    const matchesProject = Boolean(project.id && user.guestProjectId && project.id === user.guestProjectId);
+    if (!matchesProject || isClosed) {
+      return {
+        project,
+        canView: false,
+        canEdit: false,
+        canManage: false,
+        canAssign: false,
+        canDelete: false,
+        memberRole: matchesProject ? "COLLABORATEUR" : null,
+        isClosed,
+      };
+    }
+    return {
+      project,
+      canView: true,
+      canEdit: true,
+      canManage: false,
+      canAssign: false,
+      canDelete: false,
+      memberRole: "COLLABORATEUR",
+      isClosed: false,
+    };
+  }
+
   const membership = project.members.find((m) => m.userId === user.id);
   const memberRole = membership?.projectRole ?? null;
   const isAdmin = user.role === "ADMIN";
@@ -301,7 +378,6 @@ export function computeProjectAccess<
     memberRole === "RESPONSABLE";
 
   const canView = isAdmin || !!membership || project.leadId === user.id;
-  const isClosed = project.status === "CLOTURE";
   const canManage = (isAdmin || isLead) && (!isClosed || isAdmin);
   const canAssign = isScrumMaster && !isClosed;
   const canDelete = isAdmin || isScrumMaster;

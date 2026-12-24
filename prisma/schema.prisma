@@ -58,10 +58,11 @@ model User {
   portfolioUrl       String?
   youtubeUrl         String?
   otherLinks         String    @default("[]") // JSON {label,url}[]
-  role               String    @default("MEMBRE") // ADMIN | COORDINATEUR | MEMBRE
+  role               String    @default("MEMBRE") // ADMIN | COORDINATEUR | MEMBRE | EXTERNE
   status             String    @default("ACTIF") // ACTIF | SUSPENDU
   isCommunityManager Boolean   @default(false)
   isClientManager    Boolean   @default(false)
+  guestProjectId     String?
   poleId             String?
   pole               Pole?     @relation(fields: [poleId], references: [id], onDelete: SetNull)
   lastSeenAt         DateTime?
@@ -145,6 +146,7 @@ model Invitation {
   teamIds            String    @default("[]") // JSON string[]
   isCommunityManager Boolean   @default(false)
   isClientManager    Boolean   @default(false)
+  projectId          String?
   invitedById        String
   invitedBy          User      @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: Cascade)
   expiresAt          DateTime
@@ -445,9 +447,10 @@ model ResourceFavorite {
 model Idea {
   id          String   @id @default(cuid())
   title       String
-  description String
-  attachment  String?
-  poleId      String?
+  description     String   @default("")
+  attachment      String?
+  projectCategory String?
+  poleId          String?
   pole        Pole?    @relation(fields: [poleId], references: [id], onDelete: SetNull)
   authorId    String
   author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)

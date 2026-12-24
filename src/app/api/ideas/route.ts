@@ -8,7 +8,7 @@ import {
   IDEA_DESCRIPTION_MAX_LENGTH,
   parseIdeaAttachment,
 } from "@/lib/ideas";
-import { slugify } from "@/lib/utils";
+import { getLeadRoleForCategory, slugify } from "@/lib/utils";
 
 const ideaAttachmentSchema = z.object({
   name: z.string().trim().min(1).max(180),
@@ -37,6 +37,7 @@ const ideaPayloadSchema = z.object({
     .optional()
     .default(""),
   poleId: z.string().nullable().optional(),
+  projectCategory: z.enum(["COLLABORATION"]).nullable().optional(),
   attachment: ideaAttachmentSchema.nullable().optional(),
 });
 
@@ -76,6 +77,7 @@ export async function GET(req: NextRequest) {
     title: i.title,
     description: i.description,
     attachment: parseIdeaAttachment(i.attachment),
+    projectCategory: i.projectCategory || null,
     status: i.status,
     pole: i.pole,
     author: i.author,
@@ -118,7 +120,8 @@ export async function POST(req: NextRequest) {
         title: parsed.data.title,
         description: cleanDescription,
         attachment: attachmentObj ? JSON.stringify(attachmentObj) : null,
-        poleId: parsed.data.poleId || null,
+        projectCategory: parsed.data.projectCategory || null,
+        poleId: parsed.data.projectCategory === "COLLABORATION" ? null : parsed.data.poleId || null,
         authorId: auth.user.id,
         votes: { create: [{ userId: auth.user.id }] },
       },
@@ -157,18 +160,20 @@ export async function PATCH(req: NextRequest) {
       title,
       description,
       poleId,
+      projectCategory,
       attachment,
     } = body as {
       ideaId: string;
       toggleVote?: boolean;
       status?: "OUVERTE" | "RETENUE" | "REFUSEE";
       transformToProject?: boolean;
-      category?: "DEVELOPPEMENT" | "AUDIOVISUEL" | "CLIENT" | "INTERNE";
+      category?: "DEVELOPPEMENT" | "AUDIOVISUEL" | "CLIENT" | "INTERNE" | "COLLABORATION";
       leadId?: string;
       editIdea?: boolean;
       title?: string;
       description?: string;
       poleId?: string | null;
+      projectCategory?: "COLLABORATION" | null;
       attachment?: { name: string; url: string; mimeType?: string; size?: number } | null;
     };
 
@@ -196,6 +201,7 @@ export async function PATCH(req: NextRequest) {
       title !== undefined ||
       description !== undefined ||
       poleId !== undefined ||
+      projectCategory !== undefined ||
       attachment !== undefined
     ) {
       if (idea.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
@@ -206,10 +212,13 @@ export async function PATCH(req: NextRequest) {
       }
       const nextAttachment =
         attachment !== undefined ? attachment : parseIdeaAttachment(idea.attachment);
+      const nextProjectCategory =
+        projectCategory !== undefined ? projectCategory : idea.projectCategory;
       const parsed = ideaPayloadSchema.safeParse({
         title: title ?? idea.title,
         description: description ?? idea.description,
         poleId: poleId !== undefined ? poleId : idea.poleId,
+        projectCategory: nextProjectCategory,
         attachment: nextAttachment,
       });
       if (!parsed.success) {
@@ -229,7 +238,8 @@ export async function PATCH(req: NextRequest) {
           title: parsed.data.title,
           description: cleanDescription,
           attachment: attachmentObj ? JSON.stringify(attachmentObj) : null,
-          poleId: parsed.data.poleId || null,
+          projectCategory: parsed.data.projectCategory || null,
+          poleId: parsed.data.projectCategory === "COLLABORATION" ? null : parsed.data.poleId || null,
         },
         include: {
           author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
@@ -252,15 +262,15 @@ export async function PATCH(req: NextRequest) {
       }
 
       const projCategory =
-        category || (idea.pole?.slug === "audiovisuel" ? "AUDIOVISUEL" : "DEVELOPPEMENT");
+        category ||
+        (idea.projectCategory === "COLLABORATION"
+          ? "COLLABORATION"
+          : idea.pole?.slug === "audiovisuel"
+          ? "AUDIOVISUEL"
+          : "DEVELOPPEMENT");
       const projLeadId = leadId || idea.authorId;
       const slug = `${slugify(idea.title) || "projet"}-${Date.now().toString(36)}`;
-      const leadRole =
-        projCategory === "DEVELOPPEMENT"
-          ? "SCRUM_MASTER"
-          : projCategory === "AUDIOVISUEL"
-          ? "CHEF_VIDEO"
-          : "RESPONSABLE";
+      const leadRole = getLeadRoleForCategory(projCategory);
       const parsedAtt = parseIdeaAttachment(idea.attachment);
       const projectDescription =
         idea.description ||

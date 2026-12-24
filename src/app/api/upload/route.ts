@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
+import { getProjectAccess, requireUser } from "@/lib/auth";
 import { saveUploadedFile, UploadValidationError } from "@/lib/uploads";
 
 export async function POST(req: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
+
+  if (auth.user.role === "EXTERNE") {
+    if (!auth.user.guestProjectId) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+    }
+    const access = await getProjectAccess(auth.user, auth.user.guestProjectId);
+    if (!access.canEdit) {
+      return NextResponse.json({ error: "Projet clôturé : envoi désactivé." }, { status: 403 });
+    }
+  }
 
   try {
     const formData = await req.formData();

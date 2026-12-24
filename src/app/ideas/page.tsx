@@ -37,6 +37,7 @@ interface IdeaItem {
   title: string;
   description: string;
   attachment?: IdeaAttachment | null;
+  projectCategory?: string | null;
   status: string;
   voteCount: number;
   hasVoted: boolean;
@@ -163,7 +164,9 @@ export default function IdeasPage() {
     setEditingIdea(idea);
     setTitle(idea.title);
     setDescription(idea.description);
-    setPoleId(idea.pole?.id || "");
+    setPoleId(
+      idea.projectCategory === "COLLABORATION" ? "COLLABORATION" : idea.pole?.id || ""
+    );
     setAttachment(idea.attachment || null);
     setCreateOpen(true);
   }
@@ -218,7 +221,8 @@ export default function IdeasPage() {
             editIdea: true,
             title,
             description,
-            poleId: poleId || null,
+            poleId: poleId === "COLLABORATION" ? null : poleId || null,
+            projectCategory: poleId === "COLLABORATION" ? "COLLABORATION" : null,
             attachment,
           }),
         });
@@ -242,7 +246,13 @@ export default function IdeasPage() {
       const res = await fetch("/api/ideas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, description, poleId: poleId || null, attachment }),
+        body: JSON.stringify({
+          title,
+          description,
+          poleId: poleId === "COLLABORATION" ? null : poleId || null,
+          projectCategory: poleId === "COLLABORATION" ? "COLLABORATION" : null,
+          attachment,
+        }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -344,7 +354,11 @@ export default function IdeasPage() {
 
                 <div className="flex-1 min-w-0 space-y-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    {idea.pole && <CategoryTag category={idea.pole.slug} />}
+                    {idea.projectCategory === "COLLABORATION" ? (
+                      <CategoryTag category="COLLABORATION" />
+                    ) : (
+                      idea.pole && <CategoryTag category={idea.pole.slug} />
+                    )}
                     <span
                       className={`brut-tag text-[11px] ${
                         idea.status === "RETENUE"
@@ -511,6 +525,7 @@ export default function IdeasPage() {
             <label className="block text-sm font-bold mb-1">Pôle concerné</label>
             <select className="brut-field" value={poleId} onChange={(e) => setPoleId(e.target.value)}>
               <option value="">Transversal / Les deux</option>
+              <option value="COLLABORATION">Collaboration (externe)</option>
               {poles.map((p) => (
                 <option key={p.id} value={p.id}>
                   Pôle {p.name}

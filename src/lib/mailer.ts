@@ -7,6 +7,7 @@ export interface SendInvitationEmailParams {
   roleLabel: string;
   poleName?: string | null;
   teamNames?: string[];
+  projectName?: string | null;
   invitedByName: string;
   expiresAt: Date;
 }
@@ -96,57 +97,86 @@ export async function sendInvitationEmail(
     year: "numeric",
   });
 
-  const subject = `Invitation à rejoindre Ahluu Bi (AhluDev)`;
+  const isProjectGuest = Boolean(params.projectName);
+  const safeProjectName = params.projectName ? escapeHtml(params.projectName) : "";
+  const subject = isProjectGuest
+    ? `Invitation à collaborer sur le projet « ${params.projectName} » (Ahluu Bi)`
+    : `Invitation à rejoindre Ahluu Bi (AhluDev)`;
 
-  const text = [
-    `Bonjour ${params.fullName},`,
-    ``,
-    `${params.invitedByName} vous invite à rejoindre la plateforme interne Ahluu Bi du collectif AhluDev.`,
-    ``,
-    `Rôle : ${params.roleLabel}`,
-    `Pôle : ${params.poleName || "À définir"}`,
-    `Équipe(s) : ${params.teamNames?.join(", ") || "À définir"}`,
-    ``,
-    `Pour activer votre compte (lien unique valable jusqu'au ${expiresLabel}) :`,
-    params.inviteUrl,
-    ``,
-    `Si vous n'attendiez pas cette invitation, vous pouvez ignorer cet email.`,
-    ``,
-    `— L'équipe AhluDev`,
-  ].join("\n");
+  const text = isProjectGuest
+    ? [
+        `Bonjour ${params.fullName},`,
+        ``,
+        `${params.invitedByName} vous invite à collaborer sur le projet « ${params.projectName} » sur Ahluu Bi (AhluDev).`,
+        ``,
+        `Votre accès sera limité exclusivement à ce projet et sera fermé automatiquement dès sa clôture.`,
+        ``,
+        `Pour activer votre accès (lien unique valable jusqu'au ${expiresLabel}) :`,
+        params.inviteUrl,
+        ``,
+        `Si vous n'attendiez pas cette invitation, vous pouvez ignorer cet email.`,
+        ``,
+        `— L'équipe AhluDev`,
+      ].join("\n")
+    : [
+        `Bonjour ${params.fullName},`,
+        ``,
+        `${params.invitedByName} vous invite à rejoindre la plateforme interne Ahluu Bi du collectif AhluDev.`,
+        ``,
+        `Rôle : ${params.roleLabel}`,
+        `Pôle : ${params.poleName || "À définir"}`,
+        `Équipe(s) : ${params.teamNames?.join(", ") || "À définir"}`,
+        ``,
+        `Pour activer votre compte (lien unique valable jusqu'au ${expiresLabel}) :`,
+        params.inviteUrl,
+        ``,
+        `Si vous n'attendiez pas cette invitation, vous pouvez ignorer cet email.`,
+        ``,
+        `— L'équipe AhluDev`,
+      ].join("\n");
 
   const html = `<!DOCTYPE html>
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>${subject}</title>
+    <title>${escapeHtml(subject)}</title>
   </head>
   <body style="margin:0;padding:24px;background:#FFF8F0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#14120F;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;">
       <tr>
         <td style="background:#FFFFFF;border:3px solid #14120F;border-radius:20px;box-shadow:6px 6px 0 #14120F;padding:32px;">
           <div style="margin-bottom:20px;">
-            <span style="display:inline-block;background:#FFC93C;border:2px solid #14120F;border-radius:999px;padding:6px 14px;font-weight:700;font-size:12px;">
-              AhluDev · Invitation privée
+            <span style="display:inline-block;background:${isProjectGuest ? "#EBD9FF" : "#FFC93C"};border:2px solid #14120F;border-radius:999px;padding:6px 14px;font-weight:700;font-size:12px;">
+              ${isProjectGuest ? "AhluDev · Collaboration projet" : "AhluDev · Invitation privée"}
             </span>
           </div>
-          <h1 style="margin:0 0 12px;font-size:28px;line-height:1.15;font-weight:800;color:#14120F;">
-            Bienvenue dans Ahluu Bi<span style="color:#FF6B1A;">.</span>
+          <h1 style="margin:0 0 12px;font-size:26px;line-height:1.15;font-weight:800;color:#14120F;">
+            ${isProjectGuest ? `Collaboration : ${safeProjectName}` : `Bienvenue dans Ahluu Bi<span style="color:#FF6B1A;">.</span>`}
           </h1>
-          <p style="margin:0 0 16px;font-size:16px;line-height:1.6;color:#14120F;">
+          <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#14120F;">
             Bonjour <strong>${safeName}</strong>,<br />
-            <strong>${safeInvitedBy}</strong> vous invite à activer votre compte sur la plateforme collaborative interne d’AhluDev.
+            ${
+              isProjectGuest
+                ? `<strong>${safeInvitedBy}</strong> vous invite à collaborer sur le projet <strong>« ${safeProjectName} »</strong>.`
+                : `<strong>${safeInvitedBy}</strong> vous invite à activer votre compte sur la plateforme collaborative interne d’AhluDev.`
+            }
           </p>
           <div style="background:#FFF8F0;border:2px solid #14120F;border-radius:14px;padding:16px;margin:20px 0;font-size:14px;line-height:1.6;">
-            <div><strong>Rôle :</strong> ${safeRole}</div>
-            <div><strong>Pôle :</strong> ${safePole}</div>
-            <div><strong>Équipe(s) :</strong> ${safeTeams}</div>
-            <div><strong>Validité du lien :</strong> jusqu’au ${escapeHtml(expiresLabel)}</div>
+            ${
+              isProjectGuest
+                ? `<div><strong>Projet :</strong> ${safeProjectName}</div>
+                   <div><strong>Accès :</strong> Invité externe (uniquement ce projet, jusqu’à sa clôture)</div>
+                   <div><strong>Validité du lien :</strong> jusqu’au ${escapeHtml(expiresLabel)}</div>`
+                : `<div><strong>Rôle :</strong> ${safeRole}</div>
+                   <div><strong>Pôle :</strong> ${safePole}</div>
+                   <div><strong>Équipe(s) :</strong> ${safeTeams}</div>
+                   <div><strong>Validité du lien :</strong> jusqu’au ${escapeHtml(expiresLabel)}</div>`
+            }
           </div>
           <p style="margin:24px 0;">
             <a href="${safeUrl}" style="display:inline-block;background:#FF6B1A;color:#14120F;text-decoration:none;font-weight:800;font-size:16px;padding:14px 24px;border:3px solid #14120F;border-radius:14px;box-shadow:4px 4px 0 #14120F;">
-              Activer mon compte
+              ${isProjectGuest ? "Rejoindre le projet" : "Activer mon compte"}
             </a>
           </p>
           <p style="margin:16px 0 0;font-size:13px;line-height:1.5;color:#5C554C;">
@@ -155,7 +185,11 @@ export async function sendInvitationEmail(
           </p>
           <hr style="border:none;border-top:2px solid #E6DACB;margin:24px 0 16px;" />
           <p style="margin:0;font-size:12px;color:#5C554C;">
-            Cet email a été envoyé automatiquement pour votre adresse Gmail. Si vous n’êtes pas concerné, ignorez simplement ce message.
+            ${
+              isProjectGuest
+                ? "Cet email a été envoyé pour vous donner un accès collaborateur limité à ce projet. Si vous n’êtes pas concerné, ignorez simplement ce message."
+                : "Cet email a été envoyé automatiquement pour votre adresse Gmail. Si vous n’êtes pas concerné, ignorez simplement ce message."
+            }
           </p>
         </td>
       </tr>

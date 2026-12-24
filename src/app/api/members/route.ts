@@ -20,6 +20,7 @@ export async function GET(req: NextRequest) {
 
   const users = await prisma.user.findMany({
     where: {
+      role: role ? role : { not: "EXTERNE" },
       ...(includeSuspended
         ? {}
         : {
@@ -37,7 +38,6 @@ export async function GET(req: NextRequest) {
             OR: [{ poleId }, { poles: { some: { poleId } } }],
           }
         : {}),
-      ...(role ? { role } : {}),
       ...(teamId ? { teams: { some: { teamId } } } : {}),
       ...(transversal === "cm" ? { isCommunityManager: true } : {}),
       ...(transversal === "client" ? { isClientManager: true } : {}),

@@ -4,13 +4,13 @@ import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
 import { ensureProjectSchema, parseNeededProfiles, sanitizeNeededProfiles } from "@/lib/projects";
-import { computeProgress, slugify } from "@/lib/utils";
+import { computeProgress, getLeadRoleForCategory, slugify } from "@/lib/utils";
 
 const createProjectSchema = z.object({
   name: z.string().min(2, "Nom du projet requis.").max(100),
   description: z.string().max(1000).optional(),
   objectives: z.string().max(1000).optional(),
-  category: z.enum(["DEVELOPPEMENT", "AUDIOVISUEL", "CLIENT", "INTERNE"]),
+  category: z.enum(["DEVELOPPEMENT", "AUDIOVISUEL", "CLIENT", "INTERNE", "COLLABORATION"]),
   githubUrl: z.string().max(300).nullable().optional(),
   startDate: z.string().nullable().optional(),
   dueDate: z.string().nullable().optional(),
@@ -124,12 +124,7 @@ export async function POST(req: NextRequest) {
     const exists = await prisma.project.findUnique({ where: { slug: baseSlug } });
     const slug = exists ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
 
-    const leadRole =
-      parsed.data.category === "DEVELOPPEMENT"
-        ? "SCRUM_MASTER"
-        : parsed.data.category === "AUDIOVISUEL"
-        ? "CHEF_VIDEO"
-        : "RESPONSABLE";
+    const leadRole = getLeadRoleForCategory(parsed.data.category);
 
     const uniqueMemberIds = Array.from(
       new Set([leadId, auth.user.id, ...(parsed.data.memberIds || [])])

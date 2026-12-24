@@ -10,6 +10,7 @@ interface InviteInfo {
   email: string;
   fullName: string;
   role: string;
+  project?: { id: string; name: string; category: string } | null;
   pole?: { name: string; color: string; softBg: string } | null;
   poles?: { id: string; name: string; color: string; softBg: string }[];
   teams: { id: string; name: string }[];
@@ -68,8 +69,12 @@ export default function AcceptInvitePage() {
         return;
       }
       await refreshUser();
-      toast("Bienvenue dans Ahluu Bi !");
-      router.replace("/");
+      toast(
+        data.redirectTo
+          ? "Bienvenue ! Vous avez désormais accès à ce projet."
+          : "Bienvenue dans Ahluu Bi !"
+      );
+      router.replace(data.redirectTo || "/");
     } finally {
       setSubmitting(false);
     }
@@ -105,16 +110,22 @@ export default function AcceptInvitePage() {
               <p className="text-xs mt-1">
                 Email : <b>{invite.email}</b> · Rôle : <b>{ROLE_LABELS[invite.role] || invite.role}</b>
               </p>
-              <p className="text-xs mt-0.5">
-                Pôle(s) :{" "}
-                <b>
-                  {invite.poles && invite.poles.length > 0
-                    ? invite.poles.map((p) => p.name).join(" & ")
-                    : invite.pole?.name || "—"}
-                </b>{" "}
-                · Équipe(s) :{" "}
-                <b>{invite.teams.map((t) => t.name).join(", ") || "—"}</b>
-              </p>
+              {invite.role === "EXTERNE" && invite.project ? (
+                <p className="text-xs mt-0.5">
+                  Projet : <b>{invite.project.name}</b> — accès limité uniquement à ce projet jusqu’à sa clôture.
+                </p>
+              ) : (
+                <p className="text-xs mt-0.5">
+                  Pôle(s) :{" "}
+                  <b>
+                    {invite.poles && invite.poles.length > 0
+                      ? invite.poles.map((p) => p.name).join(" & ")
+                      : invite.pole?.name || "—"}
+                  </b>{" "}
+                  · Équipe(s) :{" "}
+                  <b>{invite.teams.map((t) => t.name).join(", ") || "—"}</b>
+                </p>
+              )}
             </div>
 
             {error && (

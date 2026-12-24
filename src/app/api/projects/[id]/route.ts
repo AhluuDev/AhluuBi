@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { computeProjectAccess, getProjectAccess, requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
 import { ensureProjectSchema, parseNeededProfiles, sanitizeNeededProfiles } from "@/lib/projects";
-import { computeProgress } from "@/lib/utils";
+import { computeProgress, getLeadRoleForCategory } from "@/lib/utils";
 
 const updateProjectSchema = z.object({
   name: z.string().min(2).max(100).optional(),
@@ -63,7 +63,7 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
   await ensureProjectSchema();
@@ -128,6 +128,16 @@ export async function GET(
 
   const access = computeProjectAccess(auth.user, project);
   if (!access.canView) {
+    if (auth.user.role === "EXTERNE" && project.id === auth.user.guestProjectId && access.isClosed) {
+      return NextResponse.json(
+        {
+          error: "Ce projet est clôturé. Votre accès collaborateur externe est désormais fermé.",
+          closedForGuest: true,
+          projectName: project.name,
+        },
+        { status: 403 }
+      );
+    }
     return NextResponse.json(
       { error: "Vous n'avez pas accès à ce projet." },
       { status: 403 }
@@ -395,12 +405,7 @@ export async function PATCH(
     }
     if (parsed.data.leadId !== undefined) {
       updateData.leadId = parsed.data.leadId;
-      const leadRole =
-        access.project.category === "DEVELOPPEMENT"
-          ? "SCRUM_MASTER"
-          : access.project.category === "AUDIOVISUEL"
-          ? "CHEF_VIDEO"
-          : "RESPONSABLE";
+      const leadRole = getLeadRoleForCategory(access.project.category);
       await prisma.projectMember.upsert({
         where: { projectId_userId: { projectId: id, userId: parsed.data.leadId } },
         create: { projectId: id, userId: parsed.data.leadId, projectRole: leadRole },
@@ -426,6 +431,12 @@ export async function PATCH(
     }
 
     const updated = await prisma.project.update({ where: { id }, data: updateData });
+    if (parsed.data.status === "CLOTURE") {
+      // Immediately revoke any pending external collaboration invitations for this closed project
+      await prisma.invitation.deleteMany({
+        where: { projectId: id, role: "EXTERNE", acceptedAt: null },
+      });
+    }
     await logActivity({
       userId: auth.user.id,
       projectId: id,

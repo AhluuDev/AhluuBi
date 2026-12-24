@@ -16,7 +16,12 @@ export default async function ProjectDetailPage({
   }
   const { id } = await params;
   const access = await getProjectAccess(user, id);
-  if (!access.project || !access.canView) {
+  const isClosedGuestOwnProject =
+    user.role === "EXTERNE" &&
+    access.project &&
+    access.project.id === user.guestProjectId &&
+    access.isClosed;
+  if (!access.project || (!access.canView && !isClosedGuestOwnProject)) {
     notFound();
   }
   return <ProjectDetailClient />;

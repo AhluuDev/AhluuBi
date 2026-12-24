@@ -19,7 +19,7 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
   const { id } = await context.params;
 
@@ -32,6 +32,10 @@ export async function GET(
     },
   });
   if (!task) return NextResponse.json({ error: "Tâche introuvable." }, { status: 404 });
+
+  if (auth.user.role === "EXTERNE" && task.projectId !== auth.user.guestProjectId) {
+    return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+  }
 
   let canAssign = false;
   if (task.projectId) {
@@ -53,12 +57,16 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
   const { id } = await context.params;
 
   const existing = await prisma.task.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: "Tâche introuvable." }, { status: 404 });
+
+  if (auth.user.role === "EXTERNE" && existing.projectId !== auth.user.guestProjectId) {
+    return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+  }
 
   let projectAccess: Awaited<ReturnType<typeof getProjectAccess>> | null = null;
   if (existing.projectId) {
