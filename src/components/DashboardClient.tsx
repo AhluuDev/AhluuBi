@@ -2,12 +2,12 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, Bell, Plus, Calendar, Check, Flag, Pencil } from "lucide-react";
+import { Search, Bell, Plus, Calendar, Check, Flag, Pencil, Trash2, Clock } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, DashboardSkeleton, Modal } from "@/components/Brand";
 import { TaskModal } from "@/components/TaskModal";
-import { getCached, setCached } from "@/lib/clientCache";
+import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import {
   formatDateTime,
   formatDayMonth,
@@ -40,8 +40,20 @@ interface DashboardAnnouncement {
   title: string;
   content: string;
   createdAt: string;
+  expiresAt?: string | null;
   author: { id?: string; fullName: string };
 }
+
+type AnnounceDuration = "keep" | "24h" | "3d" | "7d" | "14d" | "30d" | "never";
+
+const ANNOUNCE_DURATION_OPTIONS: { value: Exclude<AnnounceDuration, "keep">; label: string }[] = [
+  { value: "24h", label: "24 heures" },
+  { value: "3d", label: "3 jours" },
+  { value: "7d", label: "7 jours" },
+  { value: "14d", label: "14 jours" },
+  { value: "30d", label: "30 jours" },
+  { value: "never", label: "Illimitée" },
+];
 
 interface DashboardEvent {
   id: string;
@@ -86,6 +98,10 @@ export function DashboardClient() {
   const [editingAnnounceId, setEditingAnnounceId] = useState<string | null>(null);
   const [announceTitle, setAnnounceTitle] = useState("");
   const [announceContent, setAnnounceContent] = useState("");
+  const [announceDuration, setAnnounceDuration] = useState<AnnounceDuration>("7d");
+  const [savingAnnounce, setSavingAnnounce] = useState(false);
+  const [deleteAnnounceOpen, setDeleteAnnounceOpen] = useState(false);
+  const [deletingAnnounce, setDeletingAnnounce] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -135,6 +151,7 @@ export function DashboardClient() {
     setEditingAnnounceId(null);
     setAnnounceTitle("");
     setAnnounceContent("");
+    setAnnounceDuration("7d");
     setAnnounceOpen(true);
   }
 
@@ -143,42 +160,83 @@ export function DashboardClient() {
     setEditingAnnounceId(announcement.id);
     setAnnounceTitle(announcement.title);
     setAnnounceContent(announcement.content);
+    setAnnounceDuration("keep");
     setAnnounceOpen(true);
   }
 
   async function saveAnnouncement(e: React.FormEvent) {
     e.preventDefault();
-    const isEditing = Boolean(editingAnnounceId);
-    const res = await fetch("/api/announcements", {
-      method: isEditing ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
-        isEditing
-          ? { id: editingAnnounceId, title: announceTitle, content: announceContent }
-          : { title: announceTitle, content: announceContent, isPinned: true }
-      ),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toast(data.error || "Impossible d'enregistrer l'annonce.", "error");
-      return;
+    if (savingAnnounce) return;
+    setSavingAnnounce(true);
+    try {
+      const isEditing = Boolean(editingAnnounceId);
+      const res = await fetch("/api/announcements", {
+        method: isEditing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          isEditing
+            ? {
+                id: editingAnnounceId,
+                title: announceTitle,
+                content: announceContent,
+                duration: announceDuration,
+              }
+            : {
+                title: announceTitle,
+                content: announceContent,
+                isPinned: true,
+                duration: announceDuration === "keep" ? "7d" : announceDuration,
+              }
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Impossible d'enregistrer l'annonce.", "error");
+        return;
+      }
+      if (isEditing) {
+        toast("Annonce modifiée !");
+      } else if (data.emailStats?.sent > 0) {
+        toast(`Annonce publiée et envoyée par email à ${data.emailStats.sent} membre(s) !`);
+      } else if (data.emailStats && !data.emailStats.configured && data.emailStats.failed > 0) {
+        toast("Annonce publiée (email non envoyé : SMTP non configuré).");
+      } else if (data.emailStats?.failed > 0) {
+        toast("Annonce publiée (échec d'envoi email aux membres).");
+      } else {
+        toast("Annonce publiée !");
+      }
+      invalidateCached(DASHBOARD_CACHE_KEY);
+      setAnnounceOpen(false);
+      setEditingAnnounceId(null);
+      setAnnounceTitle("");
+      setAnnounceContent("");
+      setAnnounceDuration("7d");
+      loadDashboard();
+    } finally {
+      setSavingAnnounce(false);
     }
-    if (isEditing) {
-      toast("Annonce modifiée !");
-    } else if (data.emailStats?.sent > 0) {
-      toast(`Annonce publiée et envoyée par email à ${data.emailStats.sent} membre(s) !`);
-    } else if (data.emailStats && !data.emailStats.configured && data.emailStats.failed > 0) {
-      toast("Annonce publiée (email non envoyé : SMTP non configuré).");
-    } else if (data.emailStats?.failed > 0) {
-      toast("Annonce publiée (échec d'envoi email aux membres).");
-    } else {
-      toast("Annonce publiée !");
+  }
+
+  async function confirmDeleteAnnouncement() {
+    if (!announcement || deletingAnnounce) return;
+    setDeletingAnnounce(true);
+    try {
+      const res = await fetch(`/api/announcements?id=${encodeURIComponent(announcement.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Impossible de supprimer l'annonce.", "error");
+        return;
+      }
+      setAnnouncement(null);
+      invalidateCached(DASHBOARD_CACHE_KEY);
+      setDeleteAnnounceOpen(false);
+      toast("Annonce supprimée.");
+      loadDashboard();
+    } finally {
+      setDeletingAnnounce(false);
     }
-    setAnnounceOpen(false);
-    setEditingAnnounceId(null);
-    setAnnounceTitle("");
-    setAnnounceContent("");
-    loadDashboard();
   }
 
   const filteredTasks = searchInput.trim()
@@ -385,23 +443,34 @@ export function DashboardClient() {
             <section className="brut-announce">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-[18px] font-bold tracking-[-0.01em]">Annonce</h2>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   {canEditAnnouncement && (
-                    <button
-                      type="button"
-                      onClick={openEditAnnouncement}
-                      aria-label="Modifier l'annonce"
-                      title="Modifier l'annonce"
-                      className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-tint transition-colors"
-                    >
-                      <Pencil size={13} strokeWidth={2.2} />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={openEditAnnouncement}
+                        aria-label="Modifier l'annonce"
+                        title="Modifier l'annonce"
+                        className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-tint transition-colors"
+                      >
+                        <Pencil size={13} strokeWidth={2.2} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteAnnounceOpen(true)}
+                        aria-label="Supprimer l'annonce"
+                        title="Supprimer l'annonce"
+                        className="p-1.5 rounded-lg border-2 border-ink bg-white text-hi hover:bg-hi hover:text-white transition-colors"
+                      >
+                        <Trash2 size={13} strokeWidth={2.2} />
+                      </button>
+                    </>
                   )}
                   {canAnnounce && (
                     <button
                       type="button"
                       onClick={openNewAnnouncement}
-                      className="text-xs font-bold underline"
+                      className="text-xs font-bold underline ml-0.5"
                     >
                       Publier
                     </button>
@@ -411,14 +480,23 @@ export function DashboardClient() {
               {announcement ? (
                 <>
                   <p className="mt-2 font-semibold">{announcement.title}</p>
-                  <p className="text-[13px] mt-1">{announcement.content}</p>
+                  <p className="text-[13px] mt-1 whitespace-pre-line">{announcement.content}</p>
                   <p className="text-[13px] text-mute mt-2">
                     {getFirstName(announcement.author.fullName)} ·{" "}
                     {formatRelative(announcement.createdAt)}
                   </p>
+                  {announcement.expiresAt && (
+                    <p
+                      className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-ink/75"
+                      title={`Visible jusqu'au ${formatDateTime(announcement.expiresAt)}`}
+                    >
+                      <Clock size={12} strokeWidth={2.2} />
+                      Expire {formatRelative(announcement.expiresAt)}
+                    </p>
+                  )}
                 </>
               ) : (
-                <p className="mt-2 text-[13px] text-mute">Aucune annonce épinglée.</p>
+                <p className="mt-2 text-[13px] text-mute">Aucune annonce active.</p>
               )}
             </section>
 
@@ -538,6 +616,33 @@ export function DashboardClient() {
               placeholder="Informations importantes pour les membres..."
             />
           </div>
+          <div>
+            <label htmlFor="announce-duration" className="block text-sm font-bold mb-1">
+              Durée de vie
+            </label>
+            <select
+              id="announce-duration"
+              className="brut-field"
+              value={announceDuration}
+              onChange={(e) => setAnnounceDuration(e.target.value as AnnounceDuration)}
+            >
+              {editingAnnounceId && (
+                <option value="keep">
+                  {announcement?.expiresAt
+                    ? `Conserver (${formatDateTime(announcement.expiresAt)})`
+                    : "Conserver (illimitée)"}
+                </option>
+              )}
+              {ANNOUNCE_DURATION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-mute mt-1">
+              Une fois expirée, l’annonce disparaît automatiquement du tableau de bord.
+            </p>
+          </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -549,11 +654,50 @@ export function DashboardClient() {
             >
               Annuler
             </button>
-            <button type="submit" className="brut-btn">
-              {editingAnnounceId ? "Enregistrer" : "Publier l’annonce"}
+            <button type="submit" disabled={savingAnnounce} className="brut-btn">
+              {savingAnnounce
+                ? "Enregistrement..."
+                : editingAnnounceId
+                ? "Enregistrer"
+                : "Publier l’annonce"}
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={deleteAnnounceOpen}
+        onClose={() => !deletingAnnounce && setDeleteAnnounceOpen(false)}
+        title="Supprimer l’annonce ?"
+        subtitle="Cette action est définitive : l’annonce ne sera plus visible sur le tableau de bord."
+      >
+        <div className="space-y-4">
+          {announcement && (
+            <div className="p-3 rounded-xl border-2 border-ink bg-bg text-sm">
+              <p className="font-bold">{announcement.title}</p>
+              <p className="text-mute mt-1 line-clamp-2">{announcement.content}</p>
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={deletingAnnounce}
+              onClick={() => setDeleteAnnounceOpen(false)}
+              className="brut-btn brut-btn-sec"
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              disabled={deletingAnnounce}
+              onClick={confirmDeleteAnnouncement}
+              className="brut-btn !bg-hi !text-white"
+            >
+              <Trash2 size={16} />
+              {deletingAnnounce ? "Suppression..." : "Supprimer"}
+            </button>
+          </div>
+        </div>
       </Modal>
     </AppShell>
   );

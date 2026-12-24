@@ -349,16 +349,17 @@ model MessageReaction {
 }
 
 model Announcement {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   title     String
   content   String
   poleId    String?
-  pole      Pole?    @relation(fields: [poleId], references: [id], onDelete: SetNull)
+  pole      Pole?     @relation(fields: [poleId], references: [id], onDelete: SetNull)
   authorId  String
-  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  isPinned  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  author    User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  isPinned  Boolean   @default(true)
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 }
 
 model Notification {

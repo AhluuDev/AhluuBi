@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { activeAnnouncementWhere, ensureAnnouncementSchema } from "@/lib/announcements";
 import { computeProgress } from "@/lib/utils";
 
 export async function GET() {
@@ -9,6 +10,7 @@ export async function GET() {
   const user = auth.user;
 
   const isAdmin = user.role === "ADMIN";
+  await ensureAnnouncementSchema();
 
   // Run independent dashboard queries in parallel for minimal latency
   const [
@@ -58,7 +60,10 @@ export async function GET() {
       take: 5,
     }),
     prisma.announcement.findFirst({
-      where: { isPinned: true },
+      where: {
+        isPinned: true,
+        ...activeAnnouncementWhere(),
+      },
       include: {
         author: { select: { id: true, fullName: true, pseudo: true } },
         pole: { select: { id: true, name: true, slug: true } },

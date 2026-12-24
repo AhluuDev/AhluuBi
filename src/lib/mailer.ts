@@ -185,6 +185,7 @@ export interface SendAnnouncementEmailParams {
   content: string;
   authorName: string;
   poleName?: string | null;
+  expiresAt?: Date | null;
   appUrl: string;
 }
 
@@ -221,6 +222,15 @@ export async function sendAnnouncementEmail(
   const safeAuthor = escapeHtml(params.authorName);
   const safePole = params.poleName ? escapeHtml(params.poleName) : "Toute l’équipe";
   const safeUrl = escapeHtml(params.appUrl);
+  const expiresLabel = params.expiresAt
+    ? params.expiresAt.toLocaleString("fr-FR", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null;
 
   const subject = `[Ahluu Bi] Annonce : ${params.title}`;
   const text = [
@@ -228,6 +238,7 @@ export async function sendAnnouncementEmail(
     ``,
     `${params.title}`,
     `Publiée par ${params.authorName}`,
+    ...(expiresLabel ? [`Visible jusqu'au ${expiresLabel}`] : []),
     ``,
     params.content,
     ``,
@@ -256,7 +267,7 @@ export async function sendAnnouncementEmail(
             ${safeTitle}
           </h1>
           <p style="margin:0 0 18px;font-size:13px;color:#5C554C;">
-            Publiée par <strong style="color:#14120F;">${safeAuthor}</strong>
+            Publiée par <strong style="color:#14120F;">${safeAuthor}</strong>${expiresLabel ? ` · Visible jusqu’au <strong style="color:#14120F;">${escapeHtml(expiresLabel)}</strong>` : ""}
           </p>
           <div style="background:#FFF8F0;border:2px solid #14120F;border-radius:14px;padding:18px;margin:0 0 22px;font-size:15px;line-height:1.6;color:#14120F;">
             ${safeContent}
