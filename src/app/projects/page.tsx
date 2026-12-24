@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Github, Video, Users, Calendar, UserSearch, CheckCircle2 } from "lucide-react";
+import { Plus, Search, Github, Video, Users, Calendar, UserSearch, CheckCircle2, Lock, Eye } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CardGridSkeleton, CategoryTag, EmptyState, Modal } from "@/components/Brand";
@@ -37,15 +37,45 @@ interface ProjectItem {
   videoProduction: { stage: string } | null;
 }
 
+interface OtherProjectItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  status: string;
+  startDate: string | null;
+  dueDate: string | null;
+  neededProfiles?: string[];
+  remainingProfiles?: string[];
+  lead: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null };
+  members: {
+    userId: string;
+    projectRole: string;
+    profile?: string | null;
+    user: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null };
+  }[];
+}
+
+interface ProjectsCacheEntry {
+  projects: ProjectItem[];
+  otherProjects: OtherProjectItem[];
+  recruitingProjects: RecruitingProject[];
+}
+
 export default function ProjectsPage() {
   const { user, toast } = useAuth();
   const [category, setCategory] = useState("");
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 220);
-  const initialCache = getCached<ProjectItem[]>("projects:");
-  const [projects, setProjects] = useState<ProjectItem[]>(initialCache || []);
-  const [recruitingProjects, setRecruitingProjects] = useState<RecruitingProject[]>([]);
+  const initialCache = getCached<ProjectsCacheEntry>("projects:");
+  const [projects, setProjects] = useState<ProjectItem[]>(initialCache?.projects || []);
+  const [otherProjects, setOtherProjects] = useState<OtherProjectItem[]>(
+    initialCache?.otherProjects || []
+  );
+  const [recruitingProjects, setRecruitingProjects] = useState<RecruitingProject[]>(
+    initialCache?.recruitingProjects || []
+  );
   const [loading, setLoading] = useState(!initialCache);
   const [createOpen, setCreateOpen] = useState(false);
   const [members, setMembers] = useState<{ id: string; fullName: string }[]>([]);
@@ -72,9 +102,11 @@ export default function ProjectsPage() {
     if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
     const qs = params.toString();
     const cacheKey = `projects:${qs}`;
-    const hit = getCached<ProjectItem[]>(cacheKey);
+    const hit = getCached<ProjectsCacheEntry>(cacheKey);
     if (hit) {
-      setProjects(hit);
+      setProjects(hit.projects);
+      setOtherProjects(hit.otherProjects);
+      setRecruitingProjects(hit.recruitingProjects);
       setLoading(false);
     }
     const res = await fetch(`/api/projects?${qs}`, { cache: "no-store" });
@@ -82,10 +114,15 @@ export default function ProjectsPage() {
     if (res.ok) {
       const data = await res.json();
       if (seq !== reqSeqRef.current) return;
-      const list = data.projects || [];
-      setCached(cacheKey, list);
-      setProjects(list);
-      setRecruitingProjects(data.recruitingProjects || []);
+      const entry: ProjectsCacheEntry = {
+        projects: data.projects || [],
+        otherProjects: data.otherProjects || [],
+        recruitingProjects: data.recruitingProjects || [],
+      };
+      setCached(cacheKey, entry);
+      setProjects(entry.projects);
+      setOtherProjects(entry.otherProjects);
+      setRecruitingProjects(entry.recruitingProjects);
     }
     setLoading(false);
   }, [category, status, debouncedQ]);
@@ -213,9 +250,10 @@ export default function ProjectsPage() {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {recruitingProjects.map((rp) => (
-                <div
+                <Link
                   key={rp.id}
-                  className="bg-white border-2 border-ink rounded-xl p-3.5 space-y-2 shadow-brut-sm"
+                  href={`/projects/${rp.id}`}
+                  className="block bg-white border-2 border-ink rounded-xl p-3.5 space-y-2 shadow-brut-sm hover:-translate-y-0.5 transition-transform"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <CategoryTag category={rp.category} />
@@ -237,7 +275,7 @@ export default function ProjectsPage() {
                   <p className="text-[11px] text-mute">
                     Contacte <b>{rp.lead.fullName}</b> dans la messagerie pour rejoindre ce projet.
                   </p>
-                </div>
+                </Link>
               ))}
             </div>
           </section>
@@ -245,7 +283,7 @@ export default function ProjectsPage() {
 
         {loading ? (
           <CardGridSkeleton />
-        ) : projects.length === 0 ? (
+        ) : projects.length === 0 && otherProjects.length === 0 ? (
           <EmptyState
             title="Aucun projet trouvé"
             description="Créez un premier projet ou ajustez vos filtres."
@@ -256,129 +294,287 @@ export default function ProjectsPage() {
             }
           />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {projects.map((p) => {
-              const isAV = p.category === "AUDIOVISUEL";
-              return (
-                <Link
-                  key={p.id}
-                  href={`/projects/${p.id}`}
-                  className="brut-card brut-card-interactive p-5 flex flex-col justify-between gap-4"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <CategoryTag category={p.category} />
-                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-ink bg-bg">
-                        {PROJECT_STATUS_LABELS[p.status] || p.status}
-                      </span>
-                    </div>
-                    <h2 className="text-lg font-bold leading-snug">{p.name}</h2>
-                    {p.client && (
-                      <p className="text-xs font-semibold text-acc mt-0.5">
-                        Client : {p.client.company || p.client.name}
-                      </p>
-                    )}
-                    <p className="text-sm text-mute mt-2 line-clamp-2">
-                      {p.description || "Aucune description renseignée."}
-                    </p>
-                    {(() => {
-                      const allProfiles = p.neededProfiles || [];
-                      const openProfiles = p.remainingProfiles ?? allProfiles;
-                      if (openProfiles.length > 0) {
-                        return (
-                          <div className="flex flex-wrap gap-1.5 mt-3">
-                            {openProfiles.slice(0, 4).map((prof) => (
-                              <span
-                                key={prof}
-                                className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-yel/75 border border-ink"
-                              >
-                                <UserSearch size={10} strokeWidth={2.4} />
-                                {prof}
-                              </span>
-                            ))}
-                            {openProfiles.length > 4 && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint border border-ink">
-                                +{openProfiles.length - 4}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      }
-                      if (allProfiles.length > 0) {
-                        return (
-                          <div className="flex flex-wrap gap-1.5 mt-3">
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#D9FBE5] border border-ink">
-                              <CheckCircle2 size={10} strokeWidth={2.4} />
-                              Profils pourvus ({allProfiles.length})
+          <div className="space-y-8">
+            <section className="space-y-3">
+              {otherProjects.length > 0 && (
+                <h2 className="text-[18px] font-bold">
+                  Mes projets ({projects.length})
+                </h2>
+              )}
+              {projects.length === 0 ? (
+                <div className="brut-card p-6 text-sm text-mute">
+                  Vous ne participez à aucun projet correspondant à ces filtres.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {projects.map((p) => {
+                    const isAV = p.category === "AUDIOVISUEL";
+                    const isClosed = p.status === "CLOTURE";
+                    return (
+                      <Link
+                        key={p.id}
+                        href={`/projects/${p.id}`}
+                        className="brut-card brut-card-interactive p-5 flex flex-col justify-between gap-4"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-3">
+                            <CategoryTag category={p.category} />
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-ink ${
+                                isClosed
+                                  ? "bg-[#FFD6E5] text-ink"
+                                  : p.status === "EN_COURS"
+                                  ? "bg-yel/80 text-ink"
+                                  : "bg-bg"
+                              }`}
+                            >
+                              {isClosed && <Lock size={10} />}
+                              {PROJECT_STATUS_LABELS[p.status] || p.status}
                             </span>
                           </div>
-                        );
-                      }
-                      return null;
-                    })()}
-                  </div>
-
-                  <div className="space-y-3 pt-3 border-t border-line">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <div className="brut-bar !w-[100px]">
-                          <i
-                            style={{
-                              width: `${p.progress}%`,
-                              background: isAV ? "#FF6A1A" : "#2F5BFF",
-                            }}
-                          />
+                          <h2 className="text-lg font-bold leading-snug">{p.name}</h2>
+                          {p.client && (
+                            <p className="text-xs font-semibold text-acc mt-0.5">
+                              Client : {p.client.company || p.client.name}
+                            </p>
+                          )}
+                          <p className="text-sm text-mute mt-2 line-clamp-2">
+                            {p.description || "Aucune description renseignée."}
+                          </p>
+                          {(() => {
+                            const allProfiles = p.neededProfiles || [];
+                            const openProfiles = p.remainingProfiles ?? allProfiles;
+                            if (openProfiles.length > 0) {
+                              return (
+                                <div className="flex flex-wrap gap-1.5 mt-3">
+                                  {openProfiles.slice(0, 4).map((prof) => (
+                                    <span
+                                      key={prof}
+                                      className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-yel/75 border border-ink"
+                                    >
+                                      <UserSearch size={10} strokeWidth={2.4} />
+                                      {prof}
+                                    </span>
+                                  ))}
+                                  {openProfiles.length > 4 && (
+                                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint border border-ink">
+                                      +{openProfiles.length - 4}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            }
+                            if (allProfiles.length > 0) {
+                              return (
+                                <div className="flex flex-wrap gap-1.5 mt-3">
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#D9FBE5] border border-ink">
+                                    <CheckCircle2 size={10} strokeWidth={2.4} />
+                                    Profils pourvus ({allProfiles.length})
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
-                        <span className="text-xs font-bold">{p.progress} %</span>
-                      </div>
-                      <span className="text-xs text-mute font-medium">
-                        {p.taskCounts.done}/{p.taskCounts.total} tâches
-                      </span>
-                    </div>
 
-                    <div className="flex items-center justify-between gap-2 text-xs text-mute">
-                      <div className="flex items-center -space-x-2">
-                        {p.members.slice(0, 4).map((m) => (
-                          <Avatar
-                            key={m.user.id}
-                            name={m.user.fullName}
-                            color={m.user.avatarColor}
-                            url={m.user.avatarUrl}
-                            size={24}
-                          />
-                        ))}
-                        {p.members.length > 4 && (
-                          <span className="w-6 h-6 rounded-full bg-tint border-2 border-ink text-[10px] font-bold flex items-center justify-center">
-                            +{p.members.length - 4}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        {p.githubUrl && <Github size={14} />}
-                        {p.videoProduction && <Video size={14} className="text-av" />}
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar size={13} />
-                          {formatDayMonth(p.dueDate)}
-                        </span>
-                      </div>
-                    </div>
+                        <div className="space-y-3 pt-3 border-t border-line">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <div className="brut-bar !w-[100px]">
+                                <i
+                                  style={{
+                                    width: `${p.progress}%`,
+                                    background: isAV ? "#FF6A1A" : "#2F5BFF",
+                                  }}
+                                />
+                              </div>
+                              <span className="text-xs font-bold">{p.progress} %</span>
+                            </div>
+                            <span className="text-xs text-mute font-medium">
+                              {p.taskCounts.done}/{p.taskCounts.total} tâches
+                            </span>
+                          </div>
 
-                    <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Users size={13} className="text-mute" />
-                      <span className="text-mute">
-                        {p.category === "DEVELOPPEMENT" || p.category === "COLLABORATION"
-                          ? "Scrum Master"
-                          : p.category === "AUDIOVISUEL"
-                          ? "Chef de vidéo"
-                          : "Responsable"}{" "}
-                        :
-                      </span>
-                      <span>{p.lead.fullName}</span>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
+                          <div className="flex items-center justify-between gap-2 text-xs text-mute">
+                            <div className="flex items-center -space-x-2">
+                              {p.members.slice(0, 4).map((m) => (
+                                <Avatar
+                                  key={m.user.id}
+                                  name={m.user.fullName}
+                                  color={m.user.avatarColor}
+                                  url={m.user.avatarUrl}
+                                  size={24}
+                                />
+                              ))}
+                              {p.members.length > 4 && (
+                                <span className="w-6 h-6 rounded-full bg-tint border-2 border-ink text-[10px] font-bold flex items-center justify-center">
+                                  +{p.members.length - 4}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2.5">
+                              {p.githubUrl && <Github size={14} />}
+                              {p.videoProduction && <Video size={14} className="text-av" />}
+                              <span className="inline-flex items-center gap-1">
+                                <Calendar size={13} />
+                                {formatDayMonth(p.dueDate)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-xs font-semibold">
+                            <Users size={13} className="text-mute" />
+                            <span className="text-mute">
+                              {p.category === "DEVELOPPEMENT" || p.category === "COLLABORATION"
+                                ? "Scrum Master"
+                                : p.category === "AUDIOVISUEL"
+                                ? "Chef de vidéo"
+                                : "Responsable"}{" "}
+                              :
+                            </span>
+                            <span>{p.lead.fullName}</span>
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {otherProjects.length > 0 && (
+              <section className="space-y-3">
+                <div>
+                  <h2 className="text-[18px] font-bold">
+                    Autres projets du groupe ({otherProjects.length})
+                  </h2>
+                  <p className="text-xs text-mute">
+                    Aperçu en lecture seule des projets auxquels vous ne participez pas (statut et membres impliqués).
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {otherProjects.map((p) => {
+                    const isClosed = p.status === "CLOTURE";
+                    const allProfiles = p.neededProfiles || [];
+                    const openProfiles = p.remainingProfiles ?? allProfiles;
+                    return (
+                      <Link
+                        key={p.id}
+                        href={`/projects/${p.id}`}
+                        className="brut-card brut-card-interactive p-5 flex flex-col justify-between gap-4 bg-white"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-3">
+                            <CategoryTag category={p.category} />
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-ink ${
+                                isClosed
+                                  ? "bg-[#FFD6E5] text-ink"
+                                  : p.status === "EN_COURS"
+                                  ? "bg-yel/80 text-ink"
+                                  : "bg-bg"
+                              }`}
+                            >
+                              {isClosed && <Lock size={10} />}
+                              {PROJECT_STATUS_LABELS[p.status] || p.status}
+                            </span>
+                          </div>
+                          <h3 className="text-lg font-bold leading-snug">{p.name}</h3>
+                          <p className="text-sm text-mute mt-2 line-clamp-2">
+                            {p.description || "Aucune description renseignée."}
+                          </p>
+                          {openProfiles.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5 mt-3">
+                              {openProfiles.slice(0, 3).map((prof) => (
+                                <span
+                                  key={prof}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-yel/75 border border-ink"
+                                >
+                                  <UserSearch size={10} strokeWidth={2.4} />
+                                  {prof}
+                                </span>
+                              ))}
+                              {openProfiles.length > 3 && (
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint border border-ink">
+                                  +{openProfiles.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          ) : allProfiles.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5 mt-3">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#D9FBE5] border border-ink">
+                                <CheckCircle2 size={10} strokeWidth={2.4} />
+                                Profils pourvus ({allProfiles.length})
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <div className="space-y-3 pt-3 border-t border-line">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-mute">
+                                Membres impliqués ({p.members.length})
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-mute">
+                                <Calendar size={13} />
+                                {formatDayMonth(p.dueDate)}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <div className="flex items-center -space-x-2 shrink-0">
+                                {p.members.slice(0, 4).map((m) => (
+                                  <Avatar
+                                    key={m.user.id}
+                                    name={m.user.fullName}
+                                    color={m.user.avatarColor}
+                                    url={m.user.avatarUrl}
+                                    size={24}
+                                  />
+                                ))}
+                                {p.members.length > 4 && (
+                                  <span className="w-6 h-6 rounded-full bg-tint border-2 border-ink text-[10px] font-bold flex items-center justify-center">
+                                    +{p.members.length - 4}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-xs font-medium text-ink line-clamp-1">
+                                {p.members.length > 0
+                                  ? p.members
+                                      .slice(0, 3)
+                                      .map((m) => m.user.fullName)
+                                      .join(", ") +
+                                    (p.members.length > 3 ? ` +${p.members.length - 3}` : "")
+                                  : "Aucun membre"}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-1.5 font-semibold min-w-0">
+                              <Users size={13} className="text-mute shrink-0" />
+                              <span className="text-mute shrink-0">
+                                {p.category === "DEVELOPPEMENT" || p.category === "COLLABORATION"
+                                  ? "Scrum Master"
+                                  : p.category === "AUDIOVISUEL"
+                                  ? "Chef de vidéo"
+                                  : "Responsable"}{" "}
+                                :
+                              </span>
+                              <span className="truncate">{p.lead.fullName}</span>
+                            </div>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-acc shrink-0">
+                              <Eye size={12} /> Aperçu
+                            </span>
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </div>
         )}
       </div>

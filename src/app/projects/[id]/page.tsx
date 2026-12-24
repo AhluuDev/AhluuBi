@@ -21,7 +21,8 @@ export default async function ProjectDetailPage({
     access.project &&
     access.project.id === user.guestProjectId &&
     access.isClosed;
-  if (!access.project || (!access.canView && !isClosedGuestOwnProject)) {
+  const isInternalOverview = user.role !== "EXTERNE" && Boolean(access.project);
+  if (!access.project || (!access.canView && !isClosedGuestOwnProject && !isInternalOverview)) {
     notFound();
   }
   return <ProjectDetailClient />;

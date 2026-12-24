@@ -131,12 +131,33 @@ export function ProjectDetailClient() {
   const cachedProj = id
     ? getCached<{
         project: ProjectDetail;
-        permissions: { canEdit: boolean; canManage: boolean; canAssign?: boolean; canDelete?: boolean; isClosed: boolean };
+        permissions: {
+          canEdit: boolean;
+          canManage: boolean;
+          canAssign?: boolean;
+          canDelete?: boolean;
+          isClosed: boolean;
+          isPublicOverview?: boolean;
+        };
       }>(`project:${id}`)
     : null;
   const [project, setProject] = useState<ProjectDetail | null>(cachedProj?.project || null);
-  const [perms, setPerms] = useState<{ canEdit: boolean; canManage: boolean; canAssign?: boolean; canDelete?: boolean; isClosed: boolean }>(
-    cachedProj?.permissions || { canEdit: false, canManage: false, canAssign: false, canDelete: false, isClosed: false }
+  const [perms, setPerms] = useState<{
+    canEdit: boolean;
+    canManage: boolean;
+    canAssign?: boolean;
+    canDelete?: boolean;
+    isClosed: boolean;
+    isPublicOverview?: boolean;
+  }>(
+    cachedProj?.permissions || {
+      canEdit: false,
+      canManage: false,
+      canAssign: false,
+      canDelete: false,
+      isClosed: false,
+      isPublicOverview: false,
+    }
   );
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -463,14 +484,17 @@ export function ProjectDetailClient() {
     profileAssignees.has(p.trim().toLowerCase())
   );
 
-  const tabs = [
-    { key: "overview", label: "Aperçu", icon: Info },
-    { key: "kanban", label: `Tâches (${project.tasks.length})`, icon: LayoutGrid },
-    ...(isAV ? [{ key: "video", label: "Production vidéo", icon: Video }] : []),
-    { key: "files", label: `Ressources (${project.resources.length})`, icon: FolderOpen },
-    { key: "chat", label: "Discussion", icon: MessageSquare },
-    ...(!isExternal ? [{ key: "history", label: "Historique", icon: History }] : []),
-  ] as const;
+  const isPublicOverview = Boolean(perms.isPublicOverview);
+  const tabs = isPublicOverview
+    ? ([{ key: "overview", label: "Aperçu", icon: Info }] as const)
+    : ([
+        { key: "overview", label: "Aperçu", icon: Info },
+        { key: "kanban", label: `Tâches (${project.tasks.length})`, icon: LayoutGrid },
+        ...(isAV ? [{ key: "video", label: "Production vidéo", icon: Video }] : []),
+        { key: "files", label: `Ressources (${project.resources.length})`, icon: FolderOpen },
+        { key: "chat", label: "Discussion", icon: MessageSquare },
+        ...(!isExternal ? [{ key: "history", label: "Historique", icon: History }] : []),
+      ] as const);
 
   return (
     <AppShell>
@@ -487,13 +511,23 @@ export function ProjectDetailClient() {
             <div>
               <div className="flex items-center gap-2.5 flex-wrap mb-2">
                 <CategoryTag category={project.category} />
-                <span className="brut-tag bg-bg">
+                <span
+                  className={`brut-tag ${
+                    perms.isClosed
+                      ? "brut-tag-hi"
+                      : project.status === "EN_COURS"
+                      ? "bg-yel"
+                      : "bg-bg"
+                  }`}
+                >
+                  {perms.isClosed && <Lock size={12} />}
                   {PROJECT_STATUS_LABELS[project.status] || project.status}
                 </span>
-                {perms.isClosed && (
-                  <span className="brut-tag brut-tag-hi">
-                    <Lock size={12} /> Lecture seule
-                  </span>
+                {perms.isClosed && !isPublicOverview && (
+                  <span className="brut-tag bg-bg">Lecture seule</span>
+                )}
+                {isPublicOverview && (
+                  <span className="brut-tag bg-tint">Aperçu public</span>
                 )}
               </div>
               <h1 className="text-[28px] font-bold tracking-[-0.02em] leading-tight">
@@ -578,19 +612,48 @@ export function ProjectDetailClient() {
         {tab === "overview" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-5">
+              {isPublicOverview && (
+                <div className="brut-announce text-sm flex items-start gap-2.5">
+                  <Info size={18} className="shrink-0 mt-0.5" />
+                  <p>
+                    <b>Aperçu en lecture seule</b> : vous ne participez pas à ce projet. Vous pouvez consulter son statut, ses informations générales et les membres impliqués ; les tâches, ressources, discussions et l’historique restent réservés aux participants.
+                  </p>
+                </div>
+              )}
+
               <div className="brut-card p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-bold">Avancement global</h2>
-                  <span className="font-bold text-lg">{project.progress} %</span>
-                </div>
-                <div className="brut-bar !w-full !h-3.5">
-                  <i
-                    style={{
-                      width: `${project.progress}%`,
-                      background: isAV ? "#FF6A1A" : "#2F5BFF",
-                    }}
-                  />
-                </div>
+                {!isPublicOverview ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-lg font-bold">Avancement global</h2>
+                      <span className="font-bold text-lg">{project.progress} %</span>
+                    </div>
+                    <div className="brut-bar !w-full !h-3.5">
+                      <i
+                        style={{
+                          width: `${project.progress}%`,
+                          background: isAV ? "#FF6A1A" : "#2F5BFF",
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h2 className="text-lg font-bold">Informations du projet</h2>
+                    <span
+                      className={`brut-tag ${
+                        perms.isClosed
+                          ? "brut-tag-hi"
+                          : project.status === "EN_COURS"
+                          ? "bg-yel"
+                          : "bg-bg"
+                      }`}
+                    >
+                      {perms.isClosed && <Lock size={12} />}
+                      {PROJECT_STATUS_LABELS[project.status] || project.status}
+                    </span>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-2">
                   <div className="bg-bg border border-line rounded-xl p-3">
                     <p className="text-mute font-semibold">Début</p>
@@ -604,12 +667,21 @@ export function ProjectDetailClient() {
                     <p className="text-mute font-semibold">Participants</p>
                     <p className="font-bold mt-0.5">{project.members.length} membres</p>
                   </div>
-                  <div className="bg-bg border border-line rounded-xl p-3">
-                    <p className="text-mute font-semibold">Tâches finies</p>
-                    <p className="font-bold mt-0.5">
-                      {project.tasks.filter((t) => t.status === "TERMINEE").length}/{project.tasks.length}
-                    </p>
-                  </div>
+                  {!isPublicOverview ? (
+                    <div className="bg-bg border border-line rounded-xl p-3">
+                      <p className="text-mute font-semibold">Tâches finies</p>
+                      <p className="font-bold mt-0.5">
+                        {project.tasks.filter((t) => t.status === "TERMINEE").length}/{project.tasks.length}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bg-bg border border-line rounded-xl p-3">
+                      <p className="text-mute font-semibold">Statut</p>
+                      <p className="font-bold mt-0.5">
+                        {PROJECT_STATUS_LABELS[project.status] || project.status}
+                      </p>
+                    </div>
+                  )}
                 </div>
                 {project.objectives && (
                   <div className="pt-2 border-t border-line">
@@ -620,8 +692,9 @@ export function ProjectDetailClient() {
               </div>
 
               {/* Phases de réalisation & déploiement */}
-              <div className="brut-card p-5 space-y-4">
-                <h2 className="text-lg font-bold">Phases de réalisation & déploiement</h2>
+              {!isPublicOverview && (
+                <div className="brut-card p-5 space-y-4">
+                  <h2 className="text-lg font-bold">Phases de réalisation & déploiement</h2>
                 <div className="space-y-2">
                   {project.phases.map((ph) => (
                     <div
@@ -683,6 +756,7 @@ export function ProjectDetailClient() {
                   </form>
                 )}
               </div>
+              )}
             </div>
 
             {/* Right column: Lead + Members */}
@@ -883,6 +957,11 @@ export function ProjectDetailClient() {
                   ) : (
                     <p className="text-xs text-mute">
                       Aucun profil recherché défini. Cliquez sur le crayon pour indiquer les compétences souhaitées.
+                    </p>
+                  )}
+                  {isPublicOverview && !perms.isClosed && openProfiles.length > 0 && (
+                    <p className="text-xs text-mute pt-1 border-t border-line">
+                      Contacte <b>{project.lead.fullName}</b> dans la messagerie pour rejoindre ce projet.
                     </p>
                   )}
                 </div>

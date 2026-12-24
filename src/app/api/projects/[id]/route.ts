@@ -139,25 +139,68 @@ export async function GET(
 
   if (!project) return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
 
+  const parsedNeeded = parseNeededProfiles(project.neededProfiles);
+  const remainingProfiles = getUnfilledProfiles(parsedNeeded, project.members);
+
   const access = computeProjectAccess(auth.user, project);
   if (!access.canView) {
-    if (auth.user.role === "EXTERNE" && project.id === auth.user.guestProjectId && access.isClosed) {
+    if (auth.user.role === "EXTERNE") {
+      if (project.id === auth.user.guestProjectId && access.isClosed) {
+        return NextResponse.json(
+          {
+            error: "Ce projet est clôturé. Votre accès collaborateur externe est désormais fermé.",
+            closedForGuest: true,
+            projectName: project.name,
+          },
+          { status: 403 }
+        );
+      }
       return NextResponse.json(
-        {
-          error: "Ce projet est clôturé. Votre accès collaborateur externe est désormais fermé.",
-          closedForGuest: true,
-          projectName: project.name,
-        },
+        { error: "Vous n'avez pas accès à ce projet." },
         { status: 403 }
       );
     }
-    return NextResponse.json(
-      { error: "Vous n'avez pas accès à ce projet." },
-      { status: 403 }
-    );
-  }
 
-  const parsedNeeded = parseNeededProfiles(project.neededProfiles);
+    // Read-only overview for internal members not participating in this project
+    return NextResponse.json({
+      project: {
+        id: project.id,
+        slug: project.slug,
+        name: project.name,
+        description: project.description,
+        objectives: project.objectives,
+        category: project.category,
+        status: project.status,
+        startDate: project.startDate,
+        dueDate: project.dueDate,
+        leadId: project.leadId,
+        lead: project.lead,
+        members: project.members,
+        neededProfiles: parsedNeeded,
+        remainingProfiles,
+        githubUrl: null,
+        externalLinks: [],
+        client: null,
+        phases: [],
+        tasks: [],
+        resources: [],
+        channel: null,
+        videoProduction: null,
+        activityLogs: [],
+        progress: 0,
+      },
+      permissions: {
+        canView: false,
+        canEdit: false,
+        canManage: false,
+        canAssign: false,
+        canDelete: false,
+        memberRole: null,
+        isClosed: access.isClosed,
+        isPublicOverview: true,
+      },
+    });
+  }
 
   return NextResponse.json({
     project: {
@@ -170,7 +213,7 @@ export async function GET(
         }
       })(),
       neededProfiles: parsedNeeded,
-      remainingProfiles: getUnfilledProfiles(parsedNeeded, project.members),
+      remainingProfiles,
       resources: project.resources.map((r) => ({
         ...r,
         tags: (() => {

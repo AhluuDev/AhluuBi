@@ -38,15 +38,19 @@ export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const isAdmin = auth.user.role === "ADMIN";
 
-  const [projects, recruitingRaw] = await Promise.all([
+  const filterClauses = [
+    ...(category ? [{ category }] : []),
+    ...(status ? [{ status }] : []),
+    ...(q ? [{ OR: [{ name: { contains: q } }, { description: { contains: q } }] }] : []),
+  ];
+  const memberFilter = {
+    OR: [{ leadId: auth.user.id }, { members: { some: { userId: auth.user.id } } }],
+  };
+
+  const [projects, otherProjectsRaw, recruitingRaw] = await Promise.all([
     prisma.project.findMany({
       where: {
-        ...(isAdmin
-          ? {}
-          : { OR: [{ leadId: auth.user.id }, { members: { some: { userId: auth.user.id } } }] }),
-        ...(category ? { category } : {}),
-        ...(status ? { status } : {}),
-        ...(q ? { OR: [{ name: { contains: q } }, { description: { contains: q } }] } : {}),
+        AND: [...(isAdmin ? [] : [memberFilter]), ...filterClauses],
       },
       include: {
         lead: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
@@ -55,6 +59,7 @@ export async function GET(req: NextRequest) {
           include: {
             user: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
           },
+          orderBy: { joinedAt: "asc" },
         },
         tasks: { select: { status: true } },
         videoProduction: { select: { stage: true, publishDate: true } },
@@ -65,11 +70,37 @@ export async function GET(req: NextRequest) {
       ? Promise.resolve([])
       : prisma.project.findMany({
           where: {
+            AND: [{ NOT: memberFilter }, ...filterClauses],
+          },
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            category: true,
+            status: true,
+            startDate: true,
+            dueDate: true,
+            neededProfiles: true,
+            lead: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+            members: {
+              select: {
+                userId: true,
+                projectRole: true,
+                profile: true,
+                user: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+              },
+              orderBy: { joinedAt: "asc" },
+            },
+          },
+          orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+        }),
+    isAdmin
+      ? Promise.resolve([])
+      : prisma.project.findMany({
+          where: {
             status: { not: "CLOTURE" },
             neededProfiles: { not: "[]" },
-            NOT: {
-              OR: [{ leadId: auth.user.id }, { members: { some: { userId: auth.user.id } } }],
-            },
+            NOT: memberFilter,
           },
           select: {
             id: true,
@@ -84,6 +115,16 @@ export async function GET(req: NextRequest) {
           take: 12,
         }),
   ]);
+
+  const otherProjects = otherProjectsRaw.map((p) => {
+    const parsedProfiles = parseNeededProfiles(p.neededProfiles);
+    const remainingProfiles = getUnfilledProfiles(parsedProfiles, p.members);
+    return {
+      ...p,
+      neededProfiles: parsedProfiles,
+      remainingProfiles,
+    };
+  });
 
   const recruitingProjects = recruitingRaw
     .map((p) => {
@@ -122,6 +163,7 @@ export async function GET(req: NextRequest) {
         },
       };
     }),
+    otherProjects,
     recruitingProjects,
   });
 }
