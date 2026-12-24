@@ -18,6 +18,7 @@ export async function GET() {
     pendingTaskCount,
     projects,
     announcement,
+    announcementCount,
     upcomingEvents,
     unreadNotifications,
   ] = await Promise.all([
@@ -69,6 +70,9 @@ export async function GET() {
         pole: { select: { id: true, name: true, slug: true } },
       },
       orderBy: { createdAt: "desc" },
+    }),
+    prisma.announcement.count({
+      where: activeAnnouncementWhere(),
     }),
     prisma.calendarEvent.findMany({
       where: { startAt: { gte: new Date(Date.now() - 1000 * 60 * 60 * 24) } },
@@ -143,6 +147,7 @@ export async function GET() {
     pendingTaskCount,
     projects: formattedProjects,
     announcement,
+    announcementCount,
     upcomingEvents,
     discussions,
     unreadNotifications,
