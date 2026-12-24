@@ -1,12 +1,32 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Send, Paperclip, Reply, Pin, Trash2, Search, X } from "lucide-react";
+import {
+  Send,
+  Paperclip,
+  Reply,
+  Pin,
+  Trash2,
+  Search,
+  X,
+  Mic,
+  Play,
+  Pause,
+  Download,
+} from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { Avatar } from "./Brand";
 import { FilePreviewModal, PreviewFile } from "./FilePreviewModal";
 import { formatChatTime } from "@/lib/utils";
 import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
+
+export interface ChatAttachment {
+  name: string;
+  url: string;
+  mimeType?: string;
+  size?: number;
+  durationSec?: number;
+}
 
 export interface ChatMessage {
   id: string;
@@ -14,7 +34,7 @@ export interface ChatMessage {
   content: string;
   isPinned: boolean;
   createdAt: string;
-  attachments: { name: string; url: string; mimeType?: string; size?: number }[];
+  attachments: ChatAttachment[];
   author: {
     id: string;
     fullName: string;
@@ -26,9 +46,146 @@ export interface ChatMessage {
   replyTo?: {
     id: string;
     content: string;
+    attachments?: string;
     author: { fullName: string; pseudo: string };
   } | null;
   reactions: { id: string; emoji: string; userId: string; user: { fullName: string } }[];
+}
+
+const MAX_VOICE_SECONDS = 180;
+let activeAudioEl: HTMLAudioElement | null = null;
+
+function formatAudioTime(seconds: number): string {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function getReplyPreviewText(reply: { content: string; attachments?: string }): string {
+  if (reply.content?.trim()) return reply.content;
+  if (reply.attachments?.includes("audio/")) return "Message vocal";
+  return "Pièce jointe";
+}
+
+function pickSupportedAudioMime(): { mimeType: string; ext: string } {
+  if (typeof MediaRecorder === "undefined") return { mimeType: "", ext: ".webm" };
+  const candidates = [
+    { mimeType: "audio/webm;codecs=opus", ext: ".webm" },
+    { mimeType: "audio/webm", ext: ".webm" },
+    { mimeType: "audio/ogg;codecs=opus", ext: ".ogg" },
+    { mimeType: "audio/mp4", ext: ".m4a" },
+  ];
+  for (const c of candidates) {
+    if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
+  }
+  return { mimeType: "", ext: ".webm" };
+}
+
+function VoiceMessagePlayer({ att }: { att: ChatAttachment }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(att.durationSec || 0);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    return () => {
+      if (el && activeAudioEl === el) activeAudioEl = null;
+      el?.pause();
+    };
+  }, []);
+
+  async function togglePlay() {
+    const el = audioRef.current;
+    if (!el) return;
+    if (playing) {
+      el.pause();
+      return;
+    }
+    if (activeAudioEl && activeAudioEl !== el) {
+      activeAudioEl.pause();
+    }
+    activeAudioEl = el;
+    try {
+      await el.play();
+    } catch {
+      setPlaying(false);
+    }
+  }
+
+  function handleSeek(e: React.ChangeEvent<HTMLInputElement>) {
+    const el = audioRef.current;
+    if (!el) return;
+    const next = Number(e.target.value);
+    el.currentTime = next;
+    setCurrent(next);
+  }
+
+  const effectiveDuration = duration > 0 ? duration : 1;
+  const downloadHref = `${att.url}${att.url.includes("?") ? "&" : "?"}download=1`;
+
+  return (
+    <div className="inline-flex items-center gap-2.5 border-2 border-ink rounded-xl bg-bg px-3 py-2 w-full max-w-[300px] shadow-brut-sm">
+      <audio
+        ref={audioRef}
+        src={att.url}
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          setCurrent(0);
+        }}
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setDuration(d);
+        }}
+        onTimeUpdate={(e) => {
+          setCurrent(e.currentTarget.currentTime);
+        }}
+      />
+      <button
+        type="button"
+        onClick={togglePlay}
+        aria-label={playing ? "Pause" : "Lire le message vocal"}
+        className="w-8 h-8 rounded-full border-2 border-ink bg-av text-ink flex items-center justify-center shrink-0 hover:bg-yel transition-colors"
+      >
+        {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="ml-0.5" />}
+      </button>
+      <div className="flex-1 min-w-0 space-y-1">
+        <input
+          type="range"
+          min={0}
+          max={effectiveDuration}
+          step={0.1}
+          value={Math.min(current, effectiveDuration)}
+          onChange={handleSeek}
+          aria-label="Position dans le message vocal"
+          className="w-full h-1.5 accent-[#FF6A1A] cursor-pointer block"
+        />
+        <div className="flex items-center justify-between text-[10px] font-bold text-mute">
+          <span className="inline-flex items-center gap-1">
+            <Mic size={10} /> Vocal
+          </span>
+          <span>
+            {playing || current > 0
+              ? `${formatAudioTime(current)} / ${formatAudioTime(duration)}`
+              : formatAudioTime(duration)}
+          </span>
+        </div>
+      </div>
+      <a
+        href={downloadHref}
+        download={att.name}
+        title="Télécharger le vocal"
+        aria-label="Télécharger le vocal"
+        className="p-1.5 rounded-lg text-mute hover:text-ink hover:bg-white transition-colors shrink-0"
+      >
+        <Download size={13} />
+      </a>
+    </div>
+  );
 }
 
 const QUICK_EMOJIS = ["👍", "🔥", "🎉", "❤️", "✅"];
@@ -51,14 +208,24 @@ export function ChatPanel({
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
-  const [attachments, setAttachments] = useState<{ name: string; url: string; mimeType?: string; size?: number }[]>([]);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [sendingVoice, setSendingVoice] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const reqSeqRef = useRef(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordStartRef = useRef<number>(0);
+  const recordActionRef = useRef<"send" | "cancel">("cancel");
+  const recordMimeRef = useRef<{ mimeType: string; ext: string }>({ mimeType: "audio/webm", ext: ".webm" });
 
   const [mentionPseudos, setMentionPseudos] = useState<string[]>(
     () => getCached<string[]>("chat-mention-pseudos") || []
@@ -229,6 +396,151 @@ export function ChatPanel({
     }
   }
 
+  function cleanupRecordingResources() {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    recorderRef.current = null;
+  }
+
+  useEffect(() => {
+    return () => {
+      recordActionRef.current = "cancel";
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore cleanup stop errors
+        }
+      }
+      cleanupRecordingResources();
+    };
+  }, []);
+
+  async function startVoiceRecording() {
+    if (recording || sendingVoice || uploading) return;
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      toast("L’enregistrement audio n’est pas supporté par ce navigateur.", "error");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chosen = pickSupportedAudioMime();
+      recordMimeRef.current = chosen;
+      const recorder = chosen.mimeType
+        ? new MediaRecorder(stream, { mimeType: chosen.mimeType })
+        : new MediaRecorder(stream);
+      streamRef.current = stream;
+      recorderRef.current = recorder;
+      chunksRef.current = [];
+      recordActionRef.current = "send";
+      recordStartRef.current = Date.now();
+      setRecordSeconds(0);
+      setRecording(true);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const shouldSend = recordActionRef.current === "send";
+        const elapsedSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+        const blobType = (
+          recorder.mimeType ||
+          recordMimeRef.current.mimeType ||
+          "audio/webm"
+        ).split(";")[0];
+        const blob = new Blob(chunksRef.current, { type: blobType });
+        chunksRef.current = [];
+        cleanupRecordingResources();
+        setRecording(false);
+        setRecordSeconds(0);
+
+        if (!shouldSend || blob.size === 0) return;
+        setSendingVoice(true);
+        try {
+          const ext = blobType.includes("mp4")
+            ? ".m4a"
+            : blobType.includes("ogg")
+            ? ".ogg"
+            : recordMimeRef.current.ext || ".webm";
+          const fileName = `vocal-${Date.now()}${ext}`;
+          const file = new File([blob], fileName, { type: blobType });
+          const fd = new FormData();
+          fd.append("file", file);
+          const upRes = await fetch("/api/upload", { method: "POST", body: fd });
+          const upData = await upRes.json().catch(() => ({}));
+          if (!upRes.ok) {
+            toast(upData.error || "Erreur d’envoi du vocal.", "error");
+            return;
+          }
+          const msgRes = await fetch("/api/messages", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              channelId,
+              content: "",
+              replyToId: replyTo?.id || null,
+              attachments: [
+                {
+                  name: upData.file.originalName,
+                  url: upData.file.url,
+                  mimeType: upData.file.mimeType,
+                  size: upData.file.size,
+                  durationSec: elapsedSec,
+                },
+              ],
+            }),
+          });
+          const msgData = await msgRes.json().catch(() => ({}));
+          if (!msgRes.ok) {
+            toast(msgData.error || "Envoi du vocal impossible.", "error");
+            return;
+          }
+          setMessages((prev) =>
+            prev.some((m) => m.id === msgData.message.id) ? prev : [...prev, msgData.message]
+          );
+          setReplyTo(null);
+        } finally {
+          setSendingVoice(false);
+        }
+      };
+
+      recorder.start();
+      recordTimerRef.current = setInterval(() => {
+        const secs = Math.floor((Date.now() - recordStartRef.current) / 1000);
+        setRecordSeconds(secs);
+        if (secs >= MAX_VOICE_SECONDS) {
+          stopVoiceRecording("send");
+        }
+      }, 250);
+    } catch {
+      cleanupRecordingResources();
+      setRecording(false);
+      toast("Accès au micro refusé ou indisponible.", "error");
+    }
+  }
+
+  function stopVoiceRecording(mode: "send" | "cancel") {
+    recordActionRef.current = mode;
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    } else {
+      cleanupRecordingResources();
+      setRecording(false);
+      setRecordSeconds(0);
+    }
+  }
+
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
     if (!text.trim() && attachments.length === 0) return;
@@ -340,7 +652,12 @@ export function ChatPanel({
           <Pin size={13} className="flex-none" />
           <span className="font-semibold truncate">
             Épinglé ({pinnedMessages[pinnedMessages.length - 1].author.fullName}) :{" "}
-            {pinnedMessages[pinnedMessages.length - 1].content}
+            {pinnedMessages[pinnedMessages.length - 1].content?.trim() ||
+              (pinnedMessages[pinnedMessages.length - 1].attachments?.some((a) =>
+                a.mimeType?.startsWith("audio/")
+              )
+                ? "Message vocal"
+                : "Pièce jointe")}
           </span>
         </div>
       )}
@@ -390,7 +707,7 @@ export function ChatPanel({
                   {m.replyTo && (
                     <div className="mt-1 mb-1 pl-2.5 border-l-2 border-acc text-xs text-mute truncate">
                       <span className="font-bold text-ink">{m.replyTo.author.fullName} : </span>
-                      {m.replyTo.content}
+                      {getReplyPreviewText(m.replyTo)}
                     </div>
                   )}
 
@@ -404,6 +721,10 @@ export function ChatPanel({
                     <div className="mt-2 flex flex-wrap gap-2">
                       {m.attachments.map((att, i) => {
                         const isImg = att.mimeType?.startsWith("image/");
+                        const isAudio = att.mimeType?.startsWith("audio/");
+                        if (isAudio) {
+                          return <VoiceMessagePlayer key={i} att={att} />;
+                        }
                         return isImg ? (
                           <button
                             key={i}
@@ -519,7 +840,12 @@ export function ChatPanel({
         {replyTo && (
           <div className="flex items-center justify-between gap-2 text-xs bg-white border border-ink rounded-lg px-2.5 py-1.5">
             <span className="truncate">
-              Réponse à <b>{replyTo.author.fullName}</b> : {replyTo.content}
+              Réponse à <b>{replyTo.author.fullName}</b> :{" "}
+              {replyTo.content?.trim()
+                ? replyTo.content
+                : replyTo.attachments?.some((a) => a.mimeType?.startsWith("audio/"))
+                ? "Message vocal"
+                : "Pièce jointe"}
             </span>
             <button type="button" onClick={() => setReplyTo(null)}>
               <X size={14} />
@@ -545,6 +871,37 @@ export function ChatPanel({
             ))}
           </div>
         )}
+        {recording ? (
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => stopVoiceRecording("cancel")}
+              className="brut-btn brut-btn-sec !px-3 text-hi"
+              title="Annuler l’enregistrement"
+              aria-label="Annuler l’enregistrement"
+            >
+              <Trash2 size={17} />
+            </button>
+            <div className="flex-1 min-w-0 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border-2 border-ink bg-[#FFD6E5]">
+              <span className="inline-flex items-center gap-2 text-sm font-bold text-ink">
+                <span className="w-2.5 h-2.5 rounded-full bg-hi animate-pulse shrink-0" />
+                Enregistrement...
+              </span>
+              <span className="text-sm font-bold tabular-nums text-ink">
+                {formatAudioTime(recordSeconds)} / {formatAudioTime(MAX_VOICE_SECONDS)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => stopVoiceRecording("send")}
+              className="brut-btn !px-4"
+              title="Envoyer le message vocal"
+            >
+              <Send size={16} />
+              <span className="hidden sm:inline">Envoyer</span>
+            </button>
+          </div>
+        ) : (
         <div className="flex items-center gap-2">
           <input
             ref={fileRef}
@@ -555,11 +912,21 @@ export function ChatPanel({
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            disabled={uploading}
+            disabled={uploading || sendingVoice}
             className="brut-btn brut-btn-sec !px-3"
             title="Joindre une image ou un fichier"
           >
             <Paperclip size={17} />
+          </button>
+          <button
+            type="button"
+            onClick={startVoiceRecording}
+            disabled={uploading || sending || sendingVoice}
+            className="brut-btn brut-btn-sec !px-3"
+            title="Enregistrer un message vocal"
+            aria-label="Enregistrer un message vocal"
+          >
+            <Mic size={17} />
           </button>
           <div className="relative flex-1 min-w-0">
             {mentionRange && filteredMentions.length > 0 && (
@@ -621,15 +988,17 @@ export function ChatPanel({
                 }
               }}
               onBlur={() => setMentionRange(null)}
-              placeholder="Écrire un message (@pseudo pour mentionner)..."
+              placeholder={sendingVoice ? "Envoi du message vocal..." : "Écrire un message (@pseudo pour mentionner)..."}
+              disabled={sendingVoice}
               className="brut-field"
             />
           </div>
-          <button type="submit" disabled={sending || uploading} className="brut-btn !px-4">
+          <button type="submit" disabled={sending || uploading || sendingVoice} className="brut-btn !px-4">
             <Send size={16} />
             <span className="hidden sm:inline">Envoyer</span>
           </button>
         </div>
+        )}
       </form>
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>

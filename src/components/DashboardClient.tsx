@@ -163,7 +163,17 @@ export function DashboardClient() {
       toast(data.error || "Impossible d'enregistrer l'annonce.", "error");
       return;
     }
-    toast(isEditing ? "Annonce modifiée !" : "Annonce publiée !");
+    if (isEditing) {
+      toast("Annonce modifiée !");
+    } else if (data.emailStats?.sent > 0) {
+      toast(`Annonce publiée et envoyée par email à ${data.emailStats.sent} membre(s) !`);
+    } else if (data.emailStats && !data.emailStats.configured && data.emailStats.failed > 0) {
+      toast("Annonce publiée (email non envoyé : SMTP non configuré).");
+    } else if (data.emailStats?.failed > 0) {
+      toast("Annonce publiée (échec d'envoi email aux membres).");
+    } else {
+      toast("Annonce publiée !");
+    }
     setAnnounceOpen(false);
     setEditingAnnounceId(null);
     setAnnounceTitle("");

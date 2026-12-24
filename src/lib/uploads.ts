@@ -10,6 +10,20 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/webp",
 ]);
 
+const ALLOWED_AUDIO_TYPES = new Set([
+  "audio/webm",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/m4a",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/aac",
+  "audio/flac",
+]);
+
 const ALLOWED_DOC_TYPES = new Set([
   "application/pdf",
   "text/plain",
@@ -37,6 +51,17 @@ const INLINE_SAFE_TYPES = new Set([
   "text/markdown",
   "text/csv",
   "application/json",
+  "audio/webm",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/m4a",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/aac",
+  "audio/flac",
 ]);
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -52,6 +77,15 @@ const MIME_BY_EXT: Record<string, string> = {
   ".html": "text/html",
   ".htm": "text/html",
   ".json": "application/json",
+  ".webm": "audio/webm",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
   ".doc": "application/msword",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".xls": "application/vnd.ms-excel",
@@ -113,24 +147,26 @@ export async function saveUploadedFile(file: File): Promise<{
   mimeType: string;
 }> {
   const rawExt = path.extname(file.name).toLowerCase().replace(/[^a-z0-9.]/g, "");
-  let mimeType = (file.type || "").toLowerCase().trim();
+  // Strip MIME codec params emitted by MediaRecorder (e.g. "audio/webm;codecs=opus")
+  let mimeType = (file.type || "").split(";")[0].toLowerCase().trim();
   if (!mimeType || mimeType === "application/octet-stream") {
     mimeType = MIME_BY_EXT[rawExt] || "application/octet-stream";
   }
 
   const isImage = ALLOWED_IMAGE_TYPES.has(mimeType);
+  const isAudio = ALLOWED_AUDIO_TYPES.has(mimeType);
   const isDoc = ALLOWED_DOC_TYPES.has(mimeType);
 
-  if (!isImage && !isDoc) {
+  if (!isImage && !isAudio && !isDoc) {
     throw new UploadValidationError(
-      `Type de fichier non autorisé (${mimeType}). Formats acceptés : images (JPG, PNG, GIF, WebP), PDF, HTML, documents Office, texte, ZIP.`
+      `Type de fichier non autorisé (${mimeType}). Formats acceptés : images (JPG, PNG, GIF, WebP), audio/vocaux (WebM, OGG, M4A, MP3, WAV), PDF, HTML, documents Office, texte, ZIP.`
     );
   }
 
   const isServerless = Boolean(process.env.VERCEL);
   const maxSize = isServerless
     ? MAX_SERVERLESS_SIZE
-    : isImage
+    : isImage || isAudio
     ? MAX_IMAGE_SIZE
     : MAX_DOC_SIZE;
 
@@ -188,7 +224,9 @@ export async function readUploadedFile(storedName: string): Promise<{
     });
     if (record) {
       const safeMime =
-        ALLOWED_IMAGE_TYPES.has(record.mimeType) || ALLOWED_DOC_TYPES.has(record.mimeType)
+        ALLOWED_IMAGE_TYPES.has(record.mimeType) ||
+        ALLOWED_AUDIO_TYPES.has(record.mimeType) ||
+        ALLOWED_DOC_TYPES.has(record.mimeType)
           ? record.mimeType
           : "application/octet-stream";
       const contentType = safeMime.startsWith("text/") ? `${safeMime}; charset=utf-8` : safeMime;

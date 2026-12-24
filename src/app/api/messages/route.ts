@@ -53,6 +53,7 @@ export async function GET(req: NextRequest) {
         select: {
           id: true,
           content: true,
+          attachments: true,
           author: { select: { fullName: true, pseudo: true } },
         },
       },
@@ -89,6 +90,7 @@ const sendMessageSchema = z.object({
         url: z.string(),
         mimeType: z.string().optional(),
         size: z.number().optional(),
+        durationSec: z.number().min(0).max(600).optional(),
       })
     )
     .optional(),
@@ -130,6 +132,7 @@ export async function POST(req: NextRequest) {
           select: {
             id: true,
             content: true,
+            attachments: true,
             author: { select: { fullName: true, pseudo: true } },
           },
         },

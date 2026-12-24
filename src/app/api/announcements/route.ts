@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCoordinatorOrAdmin, requireUser } from "@/lib/auth";
 import { createNotification, safeErrorResponse } from "@/lib/services";
+import { sendAnnouncementEmail } from "@/lib/mailer";
 
 export async function GET() {
   const auth = await requireUser();
@@ -52,8 +53,20 @@ export async function POST(req: NextRequest) {
     });
 
     const recipients = await prisma.user.findMany({
-      where: { status: "ACTIF", id: { not: auth.user.id } },
-      select: { id: true },
+      where: {
+        status: "ACTIF",
+        id: { not: auth.user.id },
+        ...(parsed.data.poleId
+          ? {
+              OR: [
+                { role: "ADMIN" },
+                { poleId: parsed.data.poleId },
+                { poles: { some: { poleId: parsed.data.poleId } } },
+              ],
+            }
+          : {}),
+      },
+      select: { id: true, email: true },
     });
     await Promise.all(
       recipients.map((r) =>
@@ -67,7 +80,17 @@ export async function POST(req: NextRequest) {
       )
     );
 
-    return NextResponse.json({ announcement }, { status: 201 });
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, "") + "/";
+    const emailStats = await sendAnnouncementEmail({
+      recipients: recipients.map((r) => r.email).filter(Boolean),
+      title: announcement.title,
+      content: announcement.content,
+      authorName: auth.user.fullName,
+      poleName: announcement.pole?.name || null,
+      appUrl,
+    });
+
+    return NextResponse.json({ announcement, emailStats }, { status: 201 });
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });

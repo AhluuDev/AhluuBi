@@ -178,3 +178,126 @@ export async function sendInvitationEmail(
     return { sent: false, provider, error: message };
   }
 }
+
+export interface SendAnnouncementEmailParams {
+  recipients: string[];
+  title: string;
+  content: string;
+  authorName: string;
+  poleName?: string | null;
+  appUrl: string;
+}
+
+export async function sendAnnouncementEmail(
+  params: SendAnnouncementEmailParams
+): Promise<{
+  configured: boolean;
+  sent: number;
+  failed: number;
+  provider: string | null;
+  error: string | null;
+}> {
+  const uniqueEmails = Array.from(
+    new Set(params.recipients.map((e) => e.trim().toLowerCase()).filter(Boolean))
+  );
+  if (uniqueEmails.length === 0) {
+    return { configured: isSmtpConfigured(), sent: 0, failed: 0, provider: null, error: null };
+  }
+
+  if (!isSmtpConfigured()) {
+    return {
+      configured: false,
+      sent: 0,
+      failed: uniqueEmails.length,
+      provider: null,
+      error: "SMTP non configuré.",
+    };
+  }
+
+  const cfg = getSmtpConfig();
+  const { transporter, from, provider } = createTransporter();
+  const safeTitle = escapeHtml(params.title);
+  const safeContent = escapeHtml(params.content).replace(/\n/g, "<br />");
+  const safeAuthor = escapeHtml(params.authorName);
+  const safePole = params.poleName ? escapeHtml(params.poleName) : "Toute l’équipe";
+  const safeUrl = escapeHtml(params.appUrl);
+
+  const subject = `[Ahluu Bi] Annonce : ${params.title}`;
+  const text = [
+    `Nouvelle annonce sur Ahluu Bi (${params.poleName || "Toute l'équipe"})`,
+    ``,
+    `${params.title}`,
+    `Publiée par ${params.authorName}`,
+    ``,
+    params.content,
+    ``,
+    `Consulter sur Ahluu Bi : ${params.appUrl}`,
+    ``,
+    `— L'équipe AhluDev`,
+  ].join("\n");
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:24px;background:#FFF8F0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#14120F;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;">
+      <tr>
+        <td style="background:#FFFFFF;border:3px solid #14120F;border-radius:20px;box-shadow:6px 6px 0 #14120F;padding:32px;">
+          <div style="margin-bottom:18px;">
+            <span style="display:inline-block;background:#FFC93C;border:2px solid #14120F;border-radius:999px;padding:6px 14px;font-weight:700;font-size:12px;">
+              AhluDev · Nouvelle annonce · ${safePole}
+            </span>
+          </div>
+          <h1 style="margin:0 0 10px;font-size:24px;line-height:1.2;font-weight:800;color:#14120F;">
+            ${safeTitle}
+          </h1>
+          <p style="margin:0 0 18px;font-size:13px;color:#5C554C;">
+            Publiée par <strong style="color:#14120F;">${safeAuthor}</strong>
+          </p>
+          <div style="background:#FFF8F0;border:2px solid #14120F;border-radius:14px;padding:18px;margin:0 0 22px;font-size:15px;line-height:1.6;color:#14120F;">
+            ${safeContent}
+          </div>
+          <p style="margin:0 0 16px;">
+            <a href="${safeUrl}" style="display:inline-block;background:#FF6B1A;color:#14120F;text-decoration:none;font-weight:800;font-size:15px;padding:12px 22px;border:3px solid #14120F;border-radius:14px;box-shadow:4px 4px 0 #14120F;">
+              Ouvrir Ahluu Bi
+            </a>
+          </p>
+          <hr style="border:none;border-top:2px solid #E6DACB;margin:22px 0 14px;" />
+          <p style="margin:0;font-size:12px;color:#5C554C;">
+            Vous recevez cet email car une annonce a été publiée sur Ahluu Bi.
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  // Send in BCC batches of 50 so emails stay private and SMTP stays fast on serverless
+  let sent = 0;
+  let failed = 0;
+  let lastError: string | null = null;
+  for (let i = 0; i < uniqueEmails.length; i += 50) {
+    const batch = uniqueEmails.slice(i, i + 50);
+    try {
+      await transporter.sendMail({
+        from,
+        to: cfg.user,
+        bcc: batch,
+        subject,
+        text,
+        html,
+      });
+      sent += batch.length;
+    } catch (err) {
+      failed += batch.length;
+      lastError = err instanceof Error ? err.message : "Erreur SMTP lors de l'envoi de l'annonce.";
+      console.error("SMTP announcement send error:", err);
+    }
+  }
+
+  return { configured: true, sent, failed, provider, error: lastError };
+}
