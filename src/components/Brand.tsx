@@ -14,15 +14,13 @@ export function AhluuLogo({ size = 38 }: { size?: number }) {
       style={{ flex: "none", display: "block" }}
       aria-hidden="true"
     >
-      <polygon points="18,1.5 33,10 33,26 18,34.5 3,26 3,10" fill="#14120F" />
-      <polygon
-        points="18,8.1 27.2,24 8.8,24"
-        fill="none"
-        stroke="#fff"
-        strokeWidth="2.8"
-        strokeLinejoin="miter"
-      />
-      <polygon points="16.1,16.2 21.0,19.0 16.1,21.8" fill="#FF6A1A" />
+      <polygon points="19.82,2.55 32.29,9.75 32.29,24.15" fill="#14120F" />
+      <polygon points="30.47,27.30 18.00,34.50 5.53,27.30" fill="#14120F" />
+      <polygon points="3.71,24.15 3.71,9.75 16.18,2.55" fill="#14120F" />
+      <polygon points="18.61,11.45 27.15,26.25 32.29,26.25 21.18,7.00" fill="#14120F" />
+      <polygon points="23.37,21.80 6.28,21.80 3.71,26.25 25.94,26.25" fill="#14120F" />
+      <polygon points="12.02,20.75 20.57,5.95 18.00,1.50 6.89,20.75" fill="#14120F" />
+      <polygon points="16.6,15.4 21.1,18.0 16.6,20.6" fill="#FF6A1A" />
     </svg>
   );
 }
