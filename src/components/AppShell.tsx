@@ -42,7 +42,7 @@ const useIsomorphicLayoutEffect =
 let cachedSidebarCollapsed: boolean | null = null;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, loading, unreadNotifications, logout } = useAuth();
+  const { user, loading, unreadNotifications, navBadges, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -180,30 +180,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string, exact?: boolean) =>
     exact ? pathname === href : pathname?.startsWith(href);
 
+  const hasAnyNavBadge = Object.values(navBadges).some(Boolean);
+
   const renderNavItem = (
     href: string,
     label: string,
     Icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>,
     isCompact: boolean,
     exact?: boolean
-  ) => (
-    <Link
-      key={href}
-      href={href}
-      aria-label={isCompact ? label : undefined}
-      onMouseEnter={(e) => showTip(e, label, isCompact)}
-      onFocus={(e) => showTipAt(e.currentTarget, label, isCompact)}
-      onBlur={hideTip}
-      className={`brut-nav ${
-        isCompact
-          ? "w-[42px] h-[42px] mx-auto justify-center !p-0 transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:scale-[1.06]"
-          : ""
-      } ${isActive(href, exact) ? "brut-nav-on" : ""}`}
-    >
-      <Icon size={18} strokeWidth={1.9} className="flex-none" />
-      {!isCompact && <span className="truncate">{label}</span>}
-    </Link>
-  );
+  ) => {
+    const showDot = Boolean(navBadges[href]);
+    return (
+      <Link
+        key={href}
+        href={href}
+        aria-label={isCompact ? (showDot ? `${label} (nouveauté)` : label) : undefined}
+        onMouseEnter={(e) => showTip(e, label, isCompact)}
+        onFocus={(e) => showTipAt(e.currentTarget, label, isCompact)}
+        onBlur={hideTip}
+        className={`brut-nav relative ${
+          isCompact
+            ? "w-[42px] h-[42px] mx-auto justify-center !p-0 transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:scale-[1.06]"
+            : ""
+        } ${isActive(href, exact) ? "brut-nav-on" : ""}`}
+      >
+        <Icon size={18} strokeWidth={1.9} className="flex-none" />
+        {!isCompact && <span className="truncate flex-1">{label}</span>}
+        {showDot && (
+          <span
+            aria-hidden="true"
+            title="Nouveau"
+            className={
+              isCompact
+                ? "absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-hi border-2 border-white"
+                : "w-2.5 h-2.5 rounded-full bg-hi border border-ink/20 shrink-0"
+            }
+          />
+        )}
+      </Link>
+    );
+  };
 
   const renderSidebarContent = (isCompact: boolean) => (
     <div className="flex flex-col h-full">
@@ -350,9 +366,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-label="Menu"
-            className="p-1.5 rounded-lg border-2 border-ink bg-bg"
+            className="relative p-1.5 rounded-lg border-2 border-ink bg-bg"
           >
             <Menu size={18} />
+            {hasAnyNavBadge && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-hi border-2 border-white"
+              />
+            )}
           </button>
           <Link href="/" className="flex items-center gap-2">
             <AhluuLogo size={28} />

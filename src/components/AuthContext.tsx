@@ -37,6 +37,8 @@ interface AuthContextValue {
   loading: boolean;
   unreadNotifications: number;
   setUnreadNotifications: React.Dispatch<React.SetStateAction<number>>;
+  navBadges: Record<string, boolean>;
+  refreshNavBadges: () => Promise<void>;
   refreshUser: () => Promise<void>;
   logout: () => Promise<void>;
   toast: (message: string, tone?: "ok" | "error" | "info") => void;
@@ -47,17 +49,88 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   unreadNotifications: 0,
   setUnreadNotifications: () => {},
+  navBadges: {},
+  refreshNavBadges: async () => {},
   refreshUser: async () => {},
   logout: async () => {},
   toast: () => {},
 });
 
 const AUTH_FREE_PATHS = ["/login", "/invite"];
+const NAV_BADGE_KEYS = [
+  "/",
+  "/projects",
+  "/tasks",
+  "/messages",
+  "/resources",
+  "/ideas",
+  "/hackathons",
+  "/calendar",
+] as const;
+
+interface NavBadgeSnapshot {
+  latest: Record<string, string | null>;
+  unreadNotif: Record<string, string | null>;
+}
+
+function getSeenStorageKey(userId: string) {
+  return `ahluu_nav_seen_${userId}`;
+}
+
+function readSeenMap(userId: string): { map: Record<string, string>; initialized: boolean } {
+  if (typeof window === "undefined") return { map: {}, initialized: false };
+  try {
+    const raw = window.localStorage.getItem(getSeenStorageKey(userId));
+    if (!raw) return { map: {}, initialized: false };
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? { map: parsed as Record<string, string>, initialized: true }
+      : { map: {}, initialized: false };
+  } catch {
+    return { map: {}, initialized: false };
+  }
+}
+
+function writeSeenMap(userId: string, map: Record<string, string>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(getSeenStorageKey(userId), JSON.stringify(map));
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+function computeNavBadges(
+  snapshot: NavBadgeSnapshot | null,
+  seenMap: Record<string, string>,
+  currentPath: string | null
+): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  if (!snapshot) return result;
+  for (const key of NAV_BADGE_KEYS) {
+    const onPage =
+      key === "/" ? currentPath === "/" : Boolean(currentPath?.startsWith(key));
+    if (onPage) {
+      result[key] = false;
+      continue;
+    }
+    const seenMs = seenMap[key] ? new Date(seenMap[key]).getTime() : 0;
+    const latestIso = snapshot.latest[key];
+    const notifIso = snapshot.unreadNotif[key];
+    const latestMs = latestIso ? new Date(latestIso).getTime() : 0;
+    const notifMs = notifIso ? new Date(notifIso).getTime() : 0;
+    result[key] = Math.max(latestMs, notifMs) > seenMs;
+  }
+  return result;
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<ClientUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [badgeSnapshot, setBadgeSnapshot] = useState<NavBadgeSnapshot | null>(null);
+  const [seenMap, setSeenMap] = useState<Record<string, string>>({});
+  const [navBadges, setNavBadges] = useState<Record<string, boolean>>({});
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const router = useRouter();
   const pathname = usePathname();
@@ -72,6 +145,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
   }, []);
+
+  const refreshNavBadges = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const res = await fetch("/api/nav-badges", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data.unreadNotifications === "number") {
+        setUnreadNotifications(data.unreadNotifications);
+      }
+      const nextSnapshot: NavBadgeSnapshot = {
+        latest: data.latest || {},
+        unreadNotif: data.unreadNotif || {},
+      };
+      const stored = readSeenMap(user.id);
+      let nextSeen = stored.map;
+      if (!stored.initialized) {
+        // First visit on this device: baseline broadcast items to now so old history doesn't trigger red dots,
+        // while keeping unread personal notifications visible.
+        const nowIso = new Date().toISOString();
+        nextSeen = {};
+        for (const k of Object.keys(nextSnapshot.latest)) {
+          nextSeen[k] = nowIso;
+        }
+        writeSeenMap(user.id, nextSeen);
+      }
+      setSeenMap(nextSeen);
+      setBadgeSnapshot(nextSnapshot);
+    } catch {
+      // ignore transient network errors
+    }
+  }, [user?.id]);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -102,37 +207,85 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user, isPublic, router]);
 
-  // Lightweight periodic notification count refresh (avoids holding an open SSE slot on every page on serverless)
+  // Mark visited section as seen immediately on navigation
   useEffect(() => {
-    if (!user) return;
-    const timer = setInterval(async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          if (typeof data.unreadNotifications === "number") {
-            setUnreadNotifications(data.unreadNotifications);
-          }
-        }
-      } catch {
-        // ignore transient network errors
+    if (!user?.id || !pathname) return;
+    const matchedKey = NAV_BADGE_KEYS.find((k) =>
+      k === "/" ? pathname === "/" : pathname.startsWith(k)
+    );
+    if (!matchedKey) return;
+    const stored = readSeenMap(user.id);
+    if (!stored.initialized) return;
+    const latestIso = badgeSnapshot?.latest[matchedKey];
+    const notifIso = badgeSnapshot?.unreadNotif[matchedKey];
+    const maxEventMs = Math.max(
+      Date.now(),
+      latestIso ? new Date(latestIso).getTime() : 0,
+      notifIso ? new Date(notifIso).getTime() : 0
+    );
+    const updatedSeen = {
+      ...stored.map,
+      [matchedKey]: new Date(maxEventMs + 1).toISOString(),
+    };
+    writeSeenMap(user.id, updatedSeen);
+    setSeenMap(updatedSeen);
+  }, [user?.id, pathname, badgeSnapshot]);
+
+  // Recompute visible red dots whenever snapshot, seen timestamps, or route change
+  useEffect(() => {
+    setNavBadges(computeNavBadges(badgeSnapshot, seenMap, pathname));
+  }, [badgeSnapshot, seenMap, pathname]);
+
+  // Fetch badges on login and poll every 30s (also refreshes unread bell count)
+  useEffect(() => {
+    if (!user?.id) {
+      setBadgeSnapshot(null);
+      setSeenMap({});
+      setNavBadges({});
+      return;
+    }
+    refreshNavBadges();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshNavBadges();
       }
-    }, 60_000);
-    return () => clearInterval(timer);
-  }, [user]);
+    }, 30_000);
+    const onFocus = () => {
+      if (document.visibilityState === "visible") {
+        refreshNavBadges();
+      }
+    };
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [user?.id, refreshNavBadges]);
 
   const logout = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     clearClientCache();
     setUser(null);
     setUnreadNotifications(0);
+    setBadgeSnapshot(null);
+    setSeenMap({});
+    setNavBadges({});
     router.replace("/login");
   }, [router]);
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, unreadNotifications, setUnreadNotifications, refreshUser, logout, toast }}
+      value={{
+        user,
+        loading,
+        unreadNotifications,
+        setUnreadNotifications,
+        navBadges,
+        refreshNavBadges,
+        refreshUser,
+        logout,
+        toast,
+      }}
     >
       {children}
       {/* Toast stack */}
