@@ -5,13 +5,19 @@ import { createPortal } from "react-dom";
 import { Flag, X } from "lucide-react";
 import { getInitials, PROJECT_CATEGORY_LABELS, TASK_PRIORITY_LABELS } from "@/lib/utils";
 
-export function AhluuLogo({ size = 38 }: { size?: number }) {
+export function AhluuLogo({
+  size = 38,
+  style,
+}: {
+  size?: number;
+  style?: React.CSSProperties;
+}) {
   return (
     <svg
       viewBox="0 0 36 36"
       width={size}
       height={size}
-      style={{ flex: "none", display: "block" }}
+      style={{ flex: "none", display: "block", ...style }}
       aria-hidden="true"
     >
       <polygon points="19.82,2.55 32.29,9.75 32.29,24.15" fill="#14120F" />

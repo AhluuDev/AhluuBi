@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AhluuLogo } from "@/components/Brand";
 
 const DURATION_MS = 3000;
 
@@ -153,7 +154,7 @@ export function SplashScreen({
           style={{
             width: "clamp(140px, 24vw, 190px)",
             aspectRatio: "1 / 1",
-            background: "#2D5BFF",
+            background: "#FFFFFF",
             border: "3px solid #14120F",
             borderRadius: 32,
             boxShadow: "10px 10px 0 #14120F",
@@ -162,24 +163,7 @@ export function SplashScreen({
             justifyContent: "center",
           }}
         >
-          <svg
-            width="72%"
-            viewBox="0 0 120 120"
-            role="img"
-            aria-label="Logo AhluDev"
-          >
-            <polygon
-              points="60,6 106,33 106,87 60,114 14,87 14,33"
-              fill="#14120F"
-            />
-            <polyline
-              points="30,88 60,28 90,88"
-              fill="none"
-              stroke="#FFFFFF"
-              strokeWidth="9"
-            />
-            <polygon points="54,58 54,76 72,67" fill="#FF6B1A" />
-          </svg>
+          <AhluuLogo size={140} style={{ width: "78%", height: "78%" }} />
         </div>
 
         <h1
