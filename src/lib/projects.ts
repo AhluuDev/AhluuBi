@@ -13,6 +13,10 @@ export async function ensureProjectSchema(): Promise<void> {
       ALTER TABLE "Project"
       ADD COLUMN IF NOT EXISTS "neededProfiles" TEXT NOT NULL DEFAULT '[]'
     `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "ProjectMember"
+      ADD COLUMN IF NOT EXISTS "profile" TEXT
+    `);
   } else {
     const cols = (await prisma.$queryRawUnsafe(
       `PRAGMA table_info("Project")`
@@ -20,6 +24,14 @@ export async function ensureProjectSchema(): Promise<void> {
     if (!cols.some((c) => c.name === "neededProfiles")) {
       await prisma.$executeRawUnsafe(
         `ALTER TABLE "Project" ADD COLUMN "neededProfiles" TEXT NOT NULL DEFAULT '[]'`
+      );
+    }
+    const memberCols = (await prisma.$queryRawUnsafe(
+      `PRAGMA table_info("ProjectMember")`
+    )) as { name: string }[];
+    if (!memberCols.some((c) => c.name === "profile")) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "ProjectMember" ADD COLUMN "profile" TEXT`
       );
     }
   }
@@ -51,4 +63,25 @@ export function parseNeededProfiles(raw: string | null | undefined): string[] {
   } catch {
     return [];
   }
+}
+
+export function resolveProjectProfile(
+  raw: string | null | undefined,
+  neededProfiles: string[]
+): string | null {
+  if (typeof raw !== "string") return null;
+  const clean = raw.trim().slice(0, MAX_PROFILE_LABEL_LENGTH);
+  if (!clean) return null;
+  const matched = neededProfiles.find((p) => p.toLowerCase() === clean.toLowerCase());
+  return matched ?? clean;
+}
+
+export function getUnfilledProfiles(
+  neededProfiles: string[],
+  members: { profile?: string | null }[]
+): string[] {
+  const filled = new Set(
+    members.map((m) => (m.profile || "").trim().toLowerCase()).filter(Boolean)
+  );
+  return neededProfiles.filter((p) => !filled.has(p.trim().toLowerCase()));
 }

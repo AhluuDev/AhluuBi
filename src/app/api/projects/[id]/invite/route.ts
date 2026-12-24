@@ -9,6 +9,7 @@ import {
   requireUser,
 } from "@/lib/auth";
 import { sendInvitationEmail } from "@/lib/mailer";
+import { ensureProjectSchema, parseNeededProfiles, resolveProjectProfile } from "@/lib/projects";
 import { logActivity, safeErrorResponse } from "@/lib/services";
 import { ROLE_LABELS } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const inviteExternalSchema = z.object({
   fullName: z.string().trim().min(2, "Nom complet requis.").max(100),
   email: z.string().trim().toLowerCase().email("Adresse email invalide.").max(180),
+  projectProfile: z.string().trim().max(60).nullable().optional(),
 });
 
 function getBaseUrl(req: NextRequest): string {
@@ -51,6 +53,7 @@ export async function GET(
       id: true,
       fullName: true,
       email: true,
+      projectProfile: true,
       expiresAt: true,
       createdAt: true,
     },
@@ -68,7 +71,7 @@ export async function POST(
   if ("error" in auth) return auth.error;
 
   try {
-    await ensureGuestSchema();
+    await Promise.all([ensureGuestSchema(), ensureProjectSchema()]);
     const { id } = await context.params;
     const access = await getProjectAccess(auth.user, id);
     if (!access.project) {
@@ -117,6 +120,10 @@ export async function POST(
 
     const rawToken = generateSecureToken(24);
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
+    const cleanProfile = resolveProjectProfile(
+      parsed.data.projectProfile,
+      parseNeededProfiles(access.project.neededProfiles)
+    );
 
     const invite = await prisma.$transaction(async (tx) => {
       await tx.invitation.deleteMany({
@@ -132,6 +139,7 @@ export async function POST(
           poleIds: "[]",
           teamIds: "[]",
           projectId: id,
+          projectProfile: cleanProfile,
           isCommunityManager: false,
           isClientManager: false,
           invitedById: auth.user.id,
@@ -141,6 +149,7 @@ export async function POST(
           id: true,
           fullName: true,
           email: true,
+          projectProfile: true,
           expiresAt: true,
           createdAt: true,
         },
@@ -165,8 +174,8 @@ export async function POST(
       entityType: "INVITATION",
       entityId: invite.id,
       details: `Invitation externe envoyée à ${parsed.data.fullName} (${parsed.data.email})${
-        emailResult.sent ? ` — email envoyé` : " — lien généré"
-      }`,
+        cleanProfile ? ` — ${cleanProfile}` : ""
+      }${emailResult.sent ? ` — email envoyé` : " — lien généré"}`,
     });
 
     return NextResponse.json(

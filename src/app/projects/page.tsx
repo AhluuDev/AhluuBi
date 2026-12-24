@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Github, Video, Users, Calendar, UserSearch } from "lucide-react";
+import { Plus, Search, Github, Video, Users, Calendar, UserSearch, CheckCircle2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CardGridSkeleton, CategoryTag, EmptyState, Modal } from "@/components/Brand";
@@ -27,6 +27,7 @@ interface ProjectItem {
   status: string;
   githubUrl: string | null;
   neededProfiles?: string[];
+  remainingProfiles?: string[];
   dueDate: string | null;
   progress: number;
   taskCounts: { total: number; done: number };
@@ -280,24 +281,41 @@ export default function ProjectsPage() {
                     <p className="text-sm text-mute mt-2 line-clamp-2">
                       {p.description || "Aucune description renseignée."}
                     </p>
-                    {p.neededProfiles && p.neededProfiles.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mt-3">
-                        {p.neededProfiles.slice(0, 4).map((prof) => (
-                          <span
-                            key={prof}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-yel/75 border border-ink"
-                          >
-                            <UserSearch size={10} strokeWidth={2.4} />
-                            {prof}
-                          </span>
-                        ))}
-                        {p.neededProfiles.length > 4 && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint border border-ink">
-                            +{p.neededProfiles.length - 4}
-                          </span>
-                        )}
-                      </div>
-                    )}
+                    {(() => {
+                      const allProfiles = p.neededProfiles || [];
+                      const openProfiles = p.remainingProfiles ?? allProfiles;
+                      if (openProfiles.length > 0) {
+                        return (
+                          <div className="flex flex-wrap gap-1.5 mt-3">
+                            {openProfiles.slice(0, 4).map((prof) => (
+                              <span
+                                key={prof}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-yel/75 border border-ink"
+                              >
+                                <UserSearch size={10} strokeWidth={2.4} />
+                                {prof}
+                              </span>
+                            ))}
+                            {openProfiles.length > 4 && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint border border-ink">
+                                +{openProfiles.length - 4}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      }
+                      if (allProfiles.length > 0) {
+                        return (
+                          <div className="flex flex-wrap gap-1.5 mt-3">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#D9FBE5] border border-ink">
+                              <CheckCircle2 size={10} strokeWidth={2.4} />
+                              Profils pourvus ({allProfiles.length})
+                            </span>
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
 
                   <div className="space-y-3 pt-3 border-t border-line">

@@ -12,6 +12,7 @@ import {
   USER_RELATIONS_INCLUDE,
 } from "@/lib/auth";
 import { isSmtpConfigured, sendInvitationEmail } from "@/lib/mailer";
+import { ensureProjectSchema } from "@/lib/projects";
 import { logActivity, safeErrorResponse } from "@/lib/services";
 import { AVATAR_COLORS, ROLE_LABELS, safeJsonParse, slugify } from "@/lib/utils";
 import { gmailSchema } from "@/lib/validation";
@@ -423,6 +424,7 @@ export async function PUT(req: NextRequest) {
       if (!invite.projectId) {
         return NextResponse.json({ error: "Projet associé manquant." }, { status: 400 });
       }
+      await ensureProjectSchema();
       const targetProject = await prisma.project.findUnique({
         where: { id: invite.projectId },
         select: { id: true, status: true },
@@ -475,8 +477,12 @@ export async function PUT(req: NextRequest) {
             projectId: targetProject.id,
             userId: user.id,
             projectRole: "COLLABORATEUR",
+            profile: invite.projectProfile || null,
           },
-          update: { projectRole: "COLLABORATEUR" },
+          update: {
+            projectRole: "COLLABORATEUR",
+            ...(invite.projectProfile ? { profile: invite.projectProfile } : {}),
+          },
         });
 
         const ch = await tx.channel.findUnique({ where: { projectId: targetProject.id } });

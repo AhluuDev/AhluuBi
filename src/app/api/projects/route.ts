@@ -3,7 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
-import { ensureProjectSchema, parseNeededProfiles, sanitizeNeededProfiles } from "@/lib/projects";
+import {
+  ensureProjectSchema,
+  getUnfilledProfiles,
+  parseNeededProfiles,
+  sanitizeNeededProfiles,
+} from "@/lib/projects";
 import { computeProgress, getLeadRoleForCategory, slugify } from "@/lib/utils";
 
 const createProjectSchema = z.object({
@@ -72,6 +77,7 @@ export async function GET(req: NextRequest) {
             category: true,
             status: true,
             neededProfiles: true,
+            members: { select: { profile: true } },
             lead: { select: { fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
           },
           orderBy: { updatedAt: "desc" },
@@ -80,26 +86,42 @@ export async function GET(req: NextRequest) {
   ]);
 
   const recruitingProjects = recruitingRaw
-    .map((p) => ({ ...p, neededProfiles: parseNeededProfiles(p.neededProfiles) }))
+    .map((p) => {
+      const parsedProfiles = parseNeededProfiles(p.neededProfiles);
+      const remaining = getUnfilledProfiles(parsedProfiles, p.members);
+      return {
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        status: p.status,
+        lead: p.lead,
+        neededProfiles: remaining,
+      };
+    })
     .filter((p) => p.neededProfiles.length > 0);
 
   return NextResponse.json({
-    projects: projects.map((p) => ({
-      ...p,
-      externalLinks: (() => {
-        try {
-          return JSON.parse(p.externalLinks || "[]");
-        } catch {
-          return [];
-        }
-      })(),
-      neededProfiles: parseNeededProfiles(p.neededProfiles),
-      progress: computeProgress(p.tasks),
-      taskCounts: {
-        total: p.tasks.length,
-        done: p.tasks.filter((t) => t.status === "TERMINEE").length,
-      },
-    })),
+    projects: projects.map((p) => {
+      const parsedProfiles = parseNeededProfiles(p.neededProfiles);
+      const remainingProfiles = getUnfilledProfiles(parsedProfiles, p.members);
+      return {
+        ...p,
+        externalLinks: (() => {
+          try {
+            return JSON.parse(p.externalLinks || "[]");
+          } catch {
+            return [];
+          }
+        })(),
+        neededProfiles: parsedProfiles,
+        remainingProfiles,
+        progress: computeProgress(p.tasks),
+        taskCounts: {
+          total: p.tasks.length,
+          done: p.tasks.filter((t) => t.status === "TERMINEE").length,
+        },
+      };
+    }),
     recruitingProjects,
   });
 }

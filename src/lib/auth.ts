@@ -53,6 +53,10 @@ export async function ensureGuestSchema(): Promise<void> {
       ALTER TABLE "Invitation"
       ADD COLUMN IF NOT EXISTS "projectId" TEXT
     `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "Invitation"
+      ADD COLUMN IF NOT EXISTS "projectProfile" TEXT
+    `);
   } else {
     const userCols = (await prisma.$queryRawUnsafe(`PRAGMA table_info("User")`)) as {
       name: string;
@@ -65,6 +69,9 @@ export async function ensureGuestSchema(): Promise<void> {
     }[];
     if (!invCols.some((c) => c.name === "projectId")) {
       await prisma.$executeRawUnsafe(`ALTER TABLE "Invitation" ADD COLUMN "projectId" TEXT`);
+    }
+    if (!invCols.some((c) => c.name === "projectProfile")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Invitation" ADD COLUMN "projectProfile" TEXT`);
     }
   }
   guestSchemaReady = true;

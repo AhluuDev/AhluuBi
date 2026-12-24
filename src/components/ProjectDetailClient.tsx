@@ -56,6 +56,7 @@ interface ProjectDetail {
   githubUrl: string | null;
   externalLinks: { label: string; url: string }[];
   neededProfiles?: string[];
+  remainingProfiles?: string[];
   startDate: string | null;
   dueDate: string | null;
   progress: number;
@@ -65,6 +66,7 @@ interface ProjectDetail {
   members: {
     userId: string;
     projectRole: string;
+    profile?: string | null;
     user: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null; pole: { name: string } | null };
   }[];
   phases: { id: string; name: string; type: string; status: string; dueDate: string | null }[];
@@ -149,14 +151,16 @@ export function ProjectDetailClient() {
   const [allMembers, setAllMembers] = useState<{ id: string; fullName: string; pseudo: string }[]>([]);
   const [newMemberId, setNewMemberId] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("COLLABORATEUR");
+  const [newMemberProfile, setNewMemberProfile] = useState("");
 
   // External guest invitation (COLLABORATION projects)
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteProfile, setInviteProfile] = useState("");
   const [inviting, setInviting] = useState(false);
   const [pendingInvites, setPendingInvites] = useState<
-    { id: string; fullName: string; email: string; expiresAt: string }[]
+    { id: string; fullName: string; email: string; projectProfile?: string | null; expiresAt: string }[]
   >([]);
   const [lastInviteLink, setLastInviteLink] = useState<string | null>(null);
 
@@ -237,6 +241,15 @@ export function ProjectDetailClient() {
       return;
     }
     if (successMsg) toast(successMsg);
+    if (
+      "addMember" in payload ||
+      "removeMemberId" in payload ||
+      "updateMemberProfile" in payload ||
+      "neededProfiles" in payload ||
+      "status" in payload
+    ) {
+      invalidateCached("projects:");
+    }
     loadProject();
   }
 
@@ -277,12 +290,17 @@ export function ProjectDetailClient() {
   }
 
   async function openAddMember() {
+    setNewMemberRole("COLLABORATEUR");
+    setNewMemberProfile("");
     setMemberModalOpen(true);
     const res = await fetch("/api/members");
     if (res.ok) {
       const data = await res.json();
-      setAllMembers(data.members || []);
-      if (data.members?.[0]) setNewMemberId(data.members[0].id);
+      const list: { id: string; fullName: string; pseudo: string }[] = data.members || [];
+      setAllMembers(list);
+      const existingIds = new Set(project?.members.map((m) => m.userId) || []);
+      const firstNew = list.find((m) => !existingIds.has(m.id)) || list[0];
+      if (firstNew) setNewMemberId(firstNew.id);
     }
   }
 
@@ -355,6 +373,7 @@ export function ProjectDetailClient() {
   function openInviteModal() {
     setInviteName("");
     setInviteEmail("");
+    setInviteProfile("");
     setLastInviteLink(null);
     setInviteOpen(true);
     loadPendingInvites();
@@ -369,7 +388,11 @@ export function ProjectDetailClient() {
       const res = await fetch(`/api/projects/${id}/invite`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fullName: inviteName, email: inviteEmail }),
+        body: JSON.stringify({
+          fullName: inviteName,
+          email: inviteEmail,
+          projectProfile: inviteProfile || null,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -384,6 +407,7 @@ export function ProjectDetailClient() {
       }
       setInviteName("");
       setInviteEmail("");
+      setInviteProfile("");
       loadPendingInvites();
     } finally {
       setInviting(false);
@@ -423,6 +447,21 @@ export function ProjectDetailClient() {
   const isAV = project.category === "AUDIOVISUEL";
   const isCollab = project.category === "COLLABORATION";
   const driveEmbed = getGoogleDriveEmbedUrl(project.videoProduction?.driveFolderUrl);
+  const neededProfiles = project.neededProfiles || [];
+  const profileAssignees = new Map<string, string[]>();
+  for (const m of project.members) {
+    const key = (m.profile || "").trim().toLowerCase();
+    if (!key) continue;
+    const list = profileAssignees.get(key) || [];
+    list.push(m.user.fullName);
+    profileAssignees.set(key, list);
+  }
+  const openProfiles = neededProfiles.filter(
+    (p) => !profileAssignees.has(p.trim().toLowerCase())
+  );
+  const filledProfiles = neededProfiles.filter((p) =>
+    profileAssignees.has(p.trim().toLowerCase())
+  );
 
   const tabs = [
     { key: "overview", label: "Aperçu", icon: Info },
@@ -672,59 +711,120 @@ export function ProjectDetailClient() {
                     </div>
                   )}
                 </div>
-                <div className="space-y-2.5">
-                  {project.members.map((m) => (
-                    <div key={m.userId} className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar
-                          name={m.user.fullName}
-                          color={m.user.avatarColor}
-                          url={m.user.avatarUrl}
-                          size={30}
-                        />
-                        <div className="min-w-0">
-                          <p className="font-semibold text-sm truncate">{m.user.fullName}</p>
-                          <p className="text-[11px] font-bold text-acc">
-                            {PROJECT_ROLE_LABELS[m.projectRole] || m.projectRole}
-                          </p>
+                <div className="space-y-3">
+                  {project.members.map((m) => {
+                    const hasCustomProfile =
+                      Boolean(m.profile) &&
+                      !neededProfiles.some(
+                        (p) => p.trim().toLowerCase() === (m.profile || "").trim().toLowerCase()
+                      );
+                    return (
+                      <div key={m.userId} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Avatar
+                              name={m.user.fullName}
+                              color={m.user.avatarColor}
+                              url={m.user.avatarUrl}
+                              size={30}
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-sm truncate">{m.user.fullName}</p>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[11px] font-bold text-acc">
+                                  {PROJECT_ROLE_LABELS[m.projectRole] || m.projectRole}
+                                </span>
+                                {m.profile && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-yel/80 border border-ink leading-tight">
+                                    {m.profile}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          {perms.canManage && m.userId !== project.leadId && (
+                            <button
+                              type="button"
+                              onClick={() => patchProject({ removeMemberId: m.userId }, "Membre retiré.")}
+                              className="p-1.5 rounded-lg hover:bg-[#FFD6E5] text-mute hover:text-hi shrink-0"
+                              title="Retirer du projet"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
                         </div>
+                        {perms.canManage && !perms.isClosed && neededProfiles.length > 0 && (
+                          <div className="pl-[38px]">
+                            <select
+                              aria-label={`Profil de ${m.user.fullName}`}
+                              value={m.profile || ""}
+                              onChange={(e) =>
+                                patchProject(
+                                  {
+                                    updateMemberProfile: {
+                                      userId: m.userId,
+                                      profile: e.target.value || null,
+                                    },
+                                  },
+                                  e.target.value
+                                    ? `Profil « ${e.target.value} » assigné à ${m.user.fullName}.`
+                                    : `Profil retiré pour ${m.user.fullName}.`
+                                )
+                              }
+                              className="w-full text-[11px] font-semibold border border-line rounded-lg px-2 py-1 bg-bg hover:border-ink transition-colors"
+                            >
+                              <option value="">Aucun profil assigné</option>
+                              {hasCustomProfile && m.profile && (
+                                <option value={m.profile}>{m.profile}</option>
+                              )}
+                              {neededProfiles.map((prof) => (
+                                <option key={prof} value={prof}>
+                                  {prof}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                       </div>
-                      {perms.canManage && m.userId !== project.leadId && (
-                        <button
-                          type="button"
-                          onClick={() => patchProject({ removeMemberId: m.userId }, "Membre retiré.")}
-                          className="p-1.5 rounded-lg hover:bg-[#FFD6E5] text-mute hover:text-hi"
-                          title="Retirer du projet"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
-              {((project.neededProfiles && project.neededProfiles.length > 0) || perms.canManage) && (
+              {(neededProfiles.length > 0 || perms.canManage) && (
                 <div className="brut-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-lg font-bold inline-flex items-center gap-2">
                       <UserSearch size={18} strokeWidth={2.1} />
                       Profils recherchés
                     </h2>
-                    {perms.canManage && !editingProfiles && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProfilesDraft(project.neededProfiles || []);
-                          setEditingProfiles(true);
-                        }}
-                        className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-tint transition-colors"
-                        title="Modifier les profils recherchés"
-                        aria-label="Modifier les profils recherchés"
-                      >
-                        <Pencil size={13} strokeWidth={2.2} />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {neededProfiles.length > 0 && (
+                        <span
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full border border-ink ${
+                            openProfiles.length === 0 ? "bg-[#D9FBE5]" : "bg-tint"
+                          }`}
+                        >
+                          {openProfiles.length === 0
+                            ? "Complet"
+                            : `${filledProfiles.length}/${neededProfiles.length} pourvus`}
+                        </span>
+                      )}
+                      {perms.canManage && !editingProfiles && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfilesDraft(neededProfiles);
+                            setEditingProfiles(true);
+                          }}
+                          className="p-1.5 rounded-lg border-2 border-ink bg-white hover:bg-tint transition-colors"
+                          title="Modifier les profils recherchés"
+                          aria-label="Modifier les profils recherchés"
+                        >
+                          <Pencil size={13} strokeWidth={2.2} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {editingProfiles ? (
                     <div className="space-y-3">
@@ -748,7 +848,6 @@ export function ProjectDetailClient() {
                               { neededProfiles: profilesDraft },
                               "Profils recherchés mis à jour !"
                             );
-                            invalidateCached("projects:");
                             setEditingProfiles(false);
                           }}
                           className="brut-btn brut-btn-sm"
@@ -757,16 +856,29 @@ export function ProjectDetailClient() {
                         </button>
                       </div>
                     </div>
-                  ) : project.neededProfiles && project.neededProfiles.length > 0 ? (
+                  ) : neededProfiles.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
-                      {project.neededProfiles.map((prof) => (
-                        <span
-                          key={prof}
-                          className="text-xs font-bold px-2.5 py-1 rounded-full bg-yel border-2 border-ink"
-                        >
-                          {prof}
-                        </span>
-                      ))}
+                      {neededProfiles.map((prof) => {
+                        const assignees = profileAssignees.get(prof.trim().toLowerCase()) || [];
+                        const isFilled = assignees.length > 0;
+                        return (
+                          <span
+                            key={prof}
+                            className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full border-2 border-ink ${
+                              isFilled ? "bg-[#D9FBE5]" : "bg-yel"
+                            }`}
+                            title={isFilled ? `Assigné à ${assignees.join(", ")}` : "Profil encore recherché"}
+                          >
+                            {isFilled && <CheckCircle2 size={12} strokeWidth={2.4} />}
+                            <span>{prof}</span>
+                            {isFilled && (
+                              <span className="font-semibold opacity-80">
+                                · {assignees.join(", ")}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="text-xs text-mute">
@@ -1207,6 +1319,45 @@ export function ProjectDetailClient() {
               <option value="RESPONSABLE">Responsable</option>
             </select>
           </div>
+          {neededProfiles.length > 0 && (
+            <div>
+              <label htmlFor="new-member-profile" className="block text-sm font-bold mb-1">
+                Profil recherché correspondant
+              </label>
+              <select
+                id="new-member-profile"
+                className="brut-field"
+                value={newMemberProfile}
+                onChange={(e) => setNewMemberProfile(e.target.value)}
+              >
+                <option value="">— Aucun profil spécifique —</option>
+                {openProfiles.length > 0 && (
+                  <optgroup label="Profils encore recherchés">
+                    {openProfiles.map((prof) => (
+                      <option key={prof} value={prof}>
+                        {prof}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {filledProfiles.length > 0 && (
+                  <optgroup label="Déjà pourvus">
+                    {filledProfiles.map((prof) => {
+                      const who = (profileAssignees.get(prof.trim().toLowerCase()) || []).join(", ");
+                      return (
+                        <option key={prof} value={prof}>
+                          {prof} (déjà assigné à {who})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                )}
+              </select>
+              <p className="text-xs text-mute mt-1">
+                Assigner un profil le marque automatiquement comme pourvu dans la fiche du projet.
+              </p>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setMemberModalOpen(false)} className="brut-btn brut-btn-sec">
               Annuler
@@ -1215,8 +1366,16 @@ export function ProjectDetailClient() {
               type="button"
               onClick={() => {
                 patchProject(
-                  { addMember: { userId: newMemberId, projectRole: newMemberRole } },
-                  "Participant ajouté !"
+                  {
+                    addMember: {
+                      userId: newMemberId,
+                      projectRole: newMemberRole,
+                      ...(neededProfiles.length > 0 ? { profile: newMemberProfile || null } : {}),
+                    },
+                  },
+                  newMemberProfile
+                    ? `Participant ajouté (${newMemberProfile}) !`
+                    : "Participant ajouté !"
                 );
                 setMemberModalOpen(false);
               }}
@@ -1313,6 +1472,42 @@ export function ProjectDetailClient() {
                 placeholder="ex. aminata@studio.com"
               />
             </div>
+            {neededProfiles.length > 0 && (
+              <div>
+                <label htmlFor="guest-profile" className="block text-sm font-bold mb-1">
+                  Profil recherché correspondant
+                </label>
+                <select
+                  id="guest-profile"
+                  className="brut-field"
+                  value={inviteProfile}
+                  onChange={(e) => setInviteProfile(e.target.value)}
+                >
+                  <option value="">— Aucun profil spécifique —</option>
+                  {openProfiles.length > 0 && (
+                    <optgroup label="Profils encore recherchés">
+                      {openProfiles.map((prof) => (
+                        <option key={prof} value={prof}>
+                          {prof}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {filledProfiles.length > 0 && (
+                    <optgroup label="Déjà pourvus">
+                      {filledProfiles.map((prof) => {
+                        const who = (profileAssignees.get(prof.trim().toLowerCase()) || []).join(", ");
+                        return (
+                          <option key={prof} value={prof}>
+                            {prof} (déjà assigné à {who})
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -1349,6 +1544,11 @@ export function ProjectDetailClient() {
                   <div className="min-w-0">
                     <p className="font-bold truncate">{inv.fullName}</p>
                     <p className="text-mute truncate">{inv.email}</p>
+                    {inv.projectProfile && (
+                      <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-yel/80 border border-ink">
+                        {inv.projectProfile}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"

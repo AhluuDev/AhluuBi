@@ -3,7 +3,13 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { computeProjectAccess, getProjectAccess, requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
-import { ensureProjectSchema, parseNeededProfiles, sanitizeNeededProfiles } from "@/lib/projects";
+import {
+  ensureProjectSchema,
+  getUnfilledProfiles,
+  parseNeededProfiles,
+  resolveProjectProfile,
+  sanitizeNeededProfiles,
+} from "@/lib/projects";
 import { computeProgress, getLeadRoleForCategory } from "@/lib/utils";
 
 const updateProjectSchema = z.object({
@@ -25,6 +31,13 @@ const updateProjectSchema = z.object({
       projectRole: z
         .enum(["SCRUM_MASTER", "CHEF_VIDEO", "RESPONSABLE", "COLLABORATEUR", "OBSERVATEUR"])
         .default("COLLABORATEUR"),
+      profile: z.string().trim().max(60).nullable().optional(),
+    })
+    .optional(),
+  updateMemberProfile: z
+    .object({
+      userId: z.string().min(1),
+      profile: z.string().trim().max(60).nullable(),
     })
     .optional(),
   removeMemberId: z.string().optional(),
@@ -144,6 +157,8 @@ export async function GET(
     );
   }
 
+  const parsedNeeded = parseNeededProfiles(project.neededProfiles);
+
   return NextResponse.json({
     project: {
       ...project,
@@ -154,7 +169,8 @@ export async function GET(
           return [];
         }
       })(),
-      neededProfiles: parseNeededProfiles(project.neededProfiles),
+      neededProfiles: parsedNeeded,
+      remainingProfiles: getUnfilledProfiles(parsedNeeded, project.members),
       resources: project.resources.map((r) => ({
         ...r,
         tags: (() => {
@@ -253,6 +269,7 @@ export async function PATCH(
       parsed.data.dueDate !== undefined ||
       parsed.data.leadId !== undefined ||
       parsed.data.addMember !== undefined ||
+      parsed.data.updateMemberProfile !== undefined ||
       parsed.data.removeMemberId !== undefined ||
       parsed.data.addPhase !== undefined;
 
@@ -264,11 +281,17 @@ export async function PATCH(
     }
 
     if (parsed.data.addMember) {
-      const { userId, projectRole } = parsed.data.addMember;
+      const { userId, projectRole, profile } = parsed.data.addMember;
+      const needed = parseNeededProfiles(access.project.neededProfiles);
+      const hasProfileField = profile !== undefined;
+      const cleanProfile = resolveProjectProfile(profile, needed);
       await prisma.projectMember.upsert({
         where: { projectId_userId: { projectId: id, userId } },
-        create: { projectId: id, userId, projectRole },
-        update: { projectRole },
+        create: { projectId: id, userId, projectRole, profile: cleanProfile },
+        update: {
+          projectRole,
+          ...(hasProfileField ? { profile: cleanProfile } : {}),
+        },
       });
       const ch = await prisma.channel.findUnique({ where: { projectId: id } });
       if (ch) {
@@ -282,7 +305,9 @@ export async function PATCH(
         userId,
         type: "PROJECT_INVITE",
         title: "Ajout à un projet",
-        content: `${auth.user.fullName} vous a ajouté au projet « ${access.project.name} ».`,
+        content: cleanProfile
+          ? `${auth.user.fullName} vous a ajouté au projet « ${access.project.name} » en tant que ${cleanProfile}.`
+          : `${auth.user.fullName} vous a ajouté au projet « ${access.project.name} ».`,
         linkUrl: `/projects/${id}`,
       });
       await logActivity({
@@ -290,9 +315,34 @@ export async function PATCH(
         projectId: id,
         action: "ADD_MEMBER",
         entityType: "PROJECT",
-        details: `Ajout d'un participant (${projectRole})`,
+        details: `Ajout d'un participant (${projectRole}${cleanProfile ? ` — ${cleanProfile}` : ""})`,
       });
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, profile: cleanProfile });
+    }
+
+    if (parsed.data.updateMemberProfile) {
+      const { userId, profile } = parsed.data.updateMemberProfile;
+      const existingMember = await prisma.projectMember.findUnique({
+        where: { projectId_userId: { projectId: id, userId } },
+        select: { userId: true },
+      });
+      if (!existingMember) {
+        return NextResponse.json({ error: "Ce membre n'appartient pas au projet." }, { status: 404 });
+      }
+      const needed = parseNeededProfiles(access.project.neededProfiles);
+      const cleanProfile = resolveProjectProfile(profile, needed);
+      await prisma.projectMember.update({
+        where: { projectId_userId: { projectId: id, userId } },
+        data: { profile: cleanProfile },
+      });
+      await logActivity({
+        userId: auth.user.id,
+        projectId: id,
+        action: "UPDATE_MEMBER_PROFILE",
+        entityType: "PROJECT",
+        details: `Profil assigné à un participant : ${cleanProfile || "aucun"}`,
+      });
+      return NextResponse.json({ ok: true, profile: cleanProfile });
     }
 
     if (parsed.data.removeMemberId) {
