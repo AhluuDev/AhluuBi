@@ -15,14 +15,14 @@ export function AhluuLogo({ size = 38 }: { size?: number }) {
       aria-hidden="true"
     >
       <polygon points="18,1.5 33,10 33,26 18,34.5 3,26 3,10" fill="#14120F" />
-      <polyline
-        points="10.5,27 18,8.5 25.5,27"
+      <polygon
+        points="18,8.1 27.2,24 8.8,24"
         fill="none"
         stroke="#fff"
-        strokeWidth="3.6"
+        strokeWidth="2.8"
         strokeLinejoin="miter"
       />
-      <polygon points="15.6,19.5 22.2,23.2 15.6,27" fill="#FF6A1A" />
+      <polygon points="16.1,16.2 21.0,19.0 16.1,21.8" fill="#FF6A1A" />
     </svg>
   );
 }
