@@ -8,7 +8,12 @@ import { useAuth } from "@/components/AuthContext";
 import { Avatar, CardGridSkeleton, CategoryTag, EmptyState, Modal } from "@/components/Brand";
 import { NeededProfilesInput } from "@/components/NeededProfilesInput";
 import { getCached, invalidateCached, setCached, useDebouncedValue } from "@/lib/clientCache";
-import { formatDayMonth, PROJECT_STATUS_LABELS } from "@/lib/utils";
+import {
+  formatDayMonth,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
+  PROJECT_STATUS_LABELS,
+  truncateProjectDescription,
+} from "@/lib/utils";
 
 interface RecruitingProject {
   id: string;
@@ -339,7 +344,7 @@ export default function ProjectsPage() {
                             </p>
                           )}
                           <p className="text-sm text-mute mt-2 line-clamp-2">
-                            {p.description || "Aucune description renseignée."}
+                            {truncateProjectDescription(p.description) || "Aucune description renseignée."}
                           </p>
                           {(() => {
                             const allProfiles = p.neededProfiles || [];
@@ -482,7 +487,7 @@ export default function ProjectsPage() {
                           </div>
                           <h3 className="text-lg font-bold leading-snug">{p.name}</h3>
                           <p className="text-sm text-mute mt-2 line-clamp-2">
-                            {p.description || "Aucune description renseignée."}
+                            {truncateProjectDescription(p.description) || "Aucune description renseignée."}
                           </p>
                           {openProfiles.length > 0 ? (
                             <div className="flex flex-wrap gap-1.5 mt-3">
@@ -629,13 +634,24 @@ export default function ProjectsPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-bold mb-1">Description</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-sm font-bold">Description (l’essentiel)</label>
+              <span className="text-[11px] font-semibold text-mute tabular-nums">
+                {form.description.length} / {PROJECT_DESCRIPTION_MAX_LENGTH}
+              </span>
+            </div>
             <textarea
               rows={2}
+              maxLength={PROJECT_DESCRIPTION_MAX_LENGTH}
               className="brut-field !py-2"
               value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Présentation synthétique du projet..."
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  description: e.target.value.slice(0, PROJECT_DESCRIPTION_MAX_LENGTH),
+                })
+              }
+              placeholder="En 1 ou 2 phrases : l’essentiel du projet (250 caractères max)..."
             />
           </div>
 

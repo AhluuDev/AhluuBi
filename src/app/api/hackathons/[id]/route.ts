@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser, resolveUserPoles } from "@/lib/auth";
 import { createNotification, safeErrorResponse } from "@/lib/services";
-import { slugify } from "@/lib/utils";
+import { slugify, truncateProjectDescription } from "@/lib/utils";
 
 export async function GET(
   _req: NextRequest,
@@ -364,7 +364,7 @@ export async function POST(
           data: {
             slug,
             name: team.name,
-            description: team.description,
+            description: truncateProjectDescription(team.description),
             category: "DEVELOPPEMENT",
             status: "EN_COURS",
             githubUrl: team.githubUrl,

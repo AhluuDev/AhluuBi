@@ -10,11 +10,22 @@ import {
   resolveProjectProfile,
   sanitizeNeededProfiles,
 } from "@/lib/projects";
-import { computeProgress, getLeadRoleForCategory } from "@/lib/utils";
+import {
+  computeProgress,
+  getLeadRoleForCategory,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
+} from "@/lib/utils";
 
 const updateProjectSchema = z.object({
   name: z.string().min(2).max(100).optional(),
-  description: z.string().max(2000).optional(),
+  description: z
+    .string()
+    .trim()
+    .max(
+      PROJECT_DESCRIPTION_MAX_LENGTH,
+      `La description doit aller à l'essentiel (${PROJECT_DESCRIPTION_MAX_LENGTH} caractères max).`
+    )
+    .optional(),
   objectives: z.string().max(2000).optional(),
   status: z
     .enum(["EN_PREPARATION", "EN_COURS", "EN_REVISION", "DEPLOIEMENT", "TERMINE", "CLOTURE"])

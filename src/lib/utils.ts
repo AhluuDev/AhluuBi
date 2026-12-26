@@ -98,6 +98,15 @@ export const ROLE_LABELS: Record<string, string> = {
   EXTERNE: "Invité externe",
 };
 
+export const PROJECT_DESCRIPTION_MAX_LENGTH = 250;
+
+export function truncateProjectDescription(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const compact = raw.replace(/\s+/g, " ").trim();
+  if (compact.length <= PROJECT_DESCRIPTION_MAX_LENGTH) return compact;
+  return `${compact.slice(0, PROJECT_DESCRIPTION_MAX_LENGTH - 1).trimEnd()}…`;
+}
+
 export const PROJECT_CATEGORY_LABELS: Record<string, string> = {
   DEVELOPPEMENT: "Développement",
   AUDIOVISUEL: "Audiovisuel",

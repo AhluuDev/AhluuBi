@@ -14,6 +14,9 @@ import {
   Upload,
   Eye,
   X,
+  MessageSquare,
+  Send,
+  Check,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
@@ -32,6 +35,20 @@ interface IdeaAttachment {
   size?: number;
 }
 
+interface IdeaComment {
+  id: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  author: {
+    id: string;
+    fullName: string;
+    pseudo: string;
+    avatarColor: string;
+    avatarUrl?: string | null;
+  };
+}
+
 interface IdeaItem {
   id: string;
   title: string;
@@ -41,10 +58,30 @@ interface IdeaItem {
   status: string;
   voteCount: number;
   hasVoted: boolean;
+  commentCount?: number;
   createdAt: string;
   pole: { id: string; slug: string; name: string } | null;
-  author: { id: string; fullName: string; pseudo: string; avatarColor: string };
+  author: {
+    id: string;
+    fullName: string;
+    pseudo: string;
+    avatarColor: string;
+    avatarUrl?: string | null;
+  };
   project: { id: string; name: string } | null;
+}
+
+function renderCommentText(text: string) {
+  const parts = text.split(/(@[a-zA-Z0-9_.-]+)/g);
+  return parts.map((part, idx) =>
+    /^@[a-zA-Z0-9_.-]+$/.test(part) ? (
+      <span key={idx} className="font-bold text-acc">
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
 }
 
 export default function IdeasPage() {
@@ -67,6 +104,15 @@ export default function IdeasPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [ideaToDelete, setIdeaToDelete] = useState<IdeaItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
+  const [commentsByIdea, setCommentsByIdea] = useState<Record<string, IdeaComment[]>>({});
+  const [loadingComments, setLoadingComments] = useState<Record<string, boolean>>({});
+  const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
+  const [submittingComment, setSubmittingComment] = useState<Record<string, boolean>>({});
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState("");
+  const [savingCommentEdit, setSavingCommentEdit] = useState(false);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadIdeas = useCallback(async () => {
@@ -293,6 +339,126 @@ export default function IdeasPage() {
     }
   }
 
+  function syncIdeaCommentCount(ideaId: string, nextCount: number) {
+    setIdeas((prev) => {
+      const next = prev.map((i) =>
+        i.id === ideaId ? { ...i, commentCount: Math.max(0, nextCount) } : i
+      );
+      invalidateCached("ideas:");
+      setCached(`ideas:${sort}`, next);
+      return next;
+    });
+  }
+
+  async function loadComments(ideaId: string) {
+    setLoadingComments((prev) => ({ ...prev, [ideaId]: true }));
+    try {
+      const res = await fetch(
+        `/api/comments?targetType=IDEA&targetId=${encodeURIComponent(ideaId)}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const d = await res.json();
+        const list: IdeaComment[] = d.comments || [];
+        setCommentsByIdea((prev) => ({ ...prev, [ideaId]: list }));
+        syncIdeaCommentCount(ideaId, list.length);
+      }
+    } finally {
+      setLoadingComments((prev) => ({ ...prev, [ideaId]: false }));
+    }
+  }
+
+  function toggleComments(ideaId: string) {
+    const willOpen = !openComments[ideaId];
+    setOpenComments((prev) => ({ ...prev, [ideaId]: willOpen }));
+    if (willOpen) {
+      loadComments(ideaId);
+    }
+  }
+
+  async function submitIdeaComment(ideaId: string) {
+    const raw = commentInputs[ideaId] || "";
+    const content = raw.trim();
+    if (!content || submittingComment[ideaId]) return;
+
+    setSubmittingComment((prev) => ({ ...prev, [ideaId]: true }));
+    try {
+      const res = await fetch("/api/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetType: "IDEA",
+          targetId: ideaId,
+          content,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || "Impossible de publier le commentaire.", "error");
+        return;
+      }
+      const nextList = [...(commentsByIdea[ideaId] || []), d.comment as IdeaComment];
+      setCommentsByIdea((prev) => ({ ...prev, [ideaId]: nextList }));
+      setCommentInputs((prev) => ({ ...prev, [ideaId]: "" }));
+      syncIdeaCommentCount(ideaId, nextList.length);
+    } finally {
+      setSubmittingComment((prev) => ({ ...prev, [ideaId]: false }));
+    }
+  }
+
+  async function handleSaveCommentEdit(ideaId: string, commentId: string) {
+    const content = editingCommentText.trim();
+    if (!content || savingCommentEdit) return;
+
+    setSavingCommentEdit(true);
+    try {
+      const res = await fetch("/api/comments", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: commentId, content }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || "Modification impossible.", "error");
+        return;
+      }
+      setCommentsByIdea((prev) => ({
+        ...prev,
+        [ideaId]: (prev[ideaId] || []).map((c) => (c.id === commentId ? d.comment : c)),
+      }));
+      setEditingCommentId(null);
+      setEditingCommentText("");
+      toast("Commentaire modifié.");
+    } finally {
+      setSavingCommentEdit(false);
+    }
+  }
+
+  async function handleDeleteComment(ideaId: string, commentId: string) {
+    if (deletingCommentId) return;
+    setDeletingCommentId(commentId);
+    try {
+      const res = await fetch(`/api/comments?id=${encodeURIComponent(commentId)}`, {
+        method: "DELETE",
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || "Suppression impossible.", "error");
+        return;
+      }
+      const nextList = (commentsByIdea[ideaId] || []).filter((c) => c.id !== commentId);
+      setCommentsByIdea((prev) => ({ ...prev, [ideaId]: nextList }));
+      syncIdeaCommentCount(ideaId, nextList.length);
+      if (editingCommentId === commentId) {
+        setEditingCommentId(null);
+        setEditingCommentText("");
+      }
+      toast("Commentaire supprimé.");
+    } finally {
+      setDeletingCommentId(null);
+    }
+  }
+
   const canManage = user?.role === "ADMIN" || user?.role === "COORDINATEUR";
 
   return (
@@ -418,12 +584,35 @@ export default function IdeasPage() {
 
                   <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-line">
                     <div className="flex items-center gap-2 text-xs text-mute">
-                      <Avatar name={idea.author.fullName} color={idea.author.avatarColor} size={22} />
+                      <Avatar
+                        name={idea.author.fullName}
+                        color={idea.author.avatarColor}
+                        url={idea.author.avatarUrl}
+                        size={22}
+                      />
                       <span className="font-semibold text-ink">{idea.author.fullName}</span>
                       <span>· {formatRelative(idea.createdAt)}</span>
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => toggleComments(idea.id)}
+                        aria-expanded={!!openComments[idea.id]}
+                        aria-label={`Commentaires (${commentsByIdea[idea.id]?.length ?? idea.commentCount ?? 0})`}
+                        title={`Commentaires (${commentsByIdea[idea.id]?.length ?? idea.commentCount ?? 0})`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border-2 border-ink text-xs font-bold transition-all ${
+                          openComments[idea.id]
+                            ? "bg-yel shadow-brut-sm"
+                            : "bg-white hover:bg-tint"
+                        }`}
+                      >
+                        <MessageSquare size={15} strokeWidth={2.2} />
+                        <span className="tabular-nums">
+                          {commentsByIdea[idea.id]?.length ?? idea.commentCount ?? 0}
+                        </span>
+                      </button>
+
                       {idea.project && (
                         <Link
                           href={`/projects/${idea.project.id}`}
@@ -432,43 +621,41 @@ export default function IdeasPage() {
                           Voir le projet →
                         </Link>
                       )}
-                      {canManage && idea.status !== "TRANSFORMEE" && (
-                        <>
-                          {idea.status === "OUVERTE" && (
-                            <button
-                              type="button"
-                              onClick={() => handleAction(idea.id, { status: "RETENUE" }, "Idée retenue !")}
-                              className="brut-btn brut-btn-sec brut-btn-sm"
-                            >
-                              <CheckCircle2 size={14} /> Retenir
-                            </button>
-                          )}
-                          {idea.status !== "REFUSEE" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleAction(
-                                  idea.id,
-                                  { transformToProject: true },
-                                  "Idée transformée en projet !"
-                                )
-                              }
-                              className="brut-btn brut-btn-sm"
-                            >
-                              <Rocket size={14} /> Transformer en projet
-                            </button>
-                          )}
-                          {idea.status === "OUVERTE" && (
-                            <button
-                              type="button"
-                              onClick={() => handleAction(idea.id, { status: "REFUSEE" }, "Idée refusée.")}
-                              className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi"
-                              title="Refuser"
-                            >
-                              <XCircle size={15} />
-                            </button>
-                          )}
-                        </>
+                      {canManage && idea.status === "OUVERTE" && (
+                        <button
+                          type="button"
+                          onClick={() => handleAction(idea.id, { status: "RETENUE" }, "Idée retenue !")}
+                          className="brut-btn brut-btn-sec brut-btn-sm"
+                        >
+                          <CheckCircle2 size={14} /> Retenir
+                        </button>
+                      )}
+                      {(idea.author.id === user?.id || user?.role === "ADMIN") &&
+                        idea.status !== "TRANSFORMEE" &&
+                        idea.status !== "REFUSEE" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAction(
+                                idea.id,
+                                { transformToProject: true },
+                                "Idée transformée en projet !"
+                              )
+                            }
+                            className="brut-btn brut-btn-sm"
+                          >
+                            <Rocket size={14} /> Transformer en projet
+                          </button>
+                        )}
+                      {canManage && idea.status === "OUVERTE" && (
+                        <button
+                          type="button"
+                          onClick={() => handleAction(idea.id, { status: "REFUSEE" }, "Idée refusée.")}
+                          className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi"
+                          title="Refuser"
+                        >
+                          <XCircle size={15} />
+                        </button>
                       )}
                       {(idea.author.id === user?.id || user?.role === "ADMIN") && (
                         <>
@@ -494,6 +681,179 @@ export default function IdeasPage() {
                       )}
                     </div>
                   </div>
+
+                  {openComments[idea.id] && (
+                    <div className="pt-3 mt-1 border-t-2 border-dashed border-line space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-mute flex items-center gap-1.5">
+                          <MessageSquare size={13} />
+                          Commentaires ({commentsByIdea[idea.id]?.length ?? idea.commentCount ?? 0})
+                        </h3>
+                      </div>
+
+                      {loadingComments[idea.id] && !commentsByIdea[idea.id] ? (
+                        <p className="text-xs text-mute py-2">Chargement des commentaires...</p>
+                      ) : (commentsByIdea[idea.id] || []).length === 0 ? (
+                        <p className="text-xs text-mute py-1">
+                          Aucun commentaire pour le moment. Partagez votre avis sur cette idée !
+                        </p>
+                      ) : (
+                        <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
+                          {(commentsByIdea[idea.id] || []).map((c) => {
+                            const canEditComment =
+                              c.author.id === user?.id || user?.role === "ADMIN";
+                            const isEditingThis = editingCommentId === c.id;
+                            const isModified =
+                              Boolean(c.updatedAt && c.createdAt) &&
+                              new Date(c.updatedAt).getTime() - new Date(c.createdAt).getTime() > 1000;
+
+                            return (
+                              <div
+                                key={c.id}
+                                className="flex items-start gap-2.5 bg-bg border border-line rounded-xl p-2.5"
+                              >
+                                <Avatar
+                                  name={c.author.fullName}
+                                  color={c.author.avatarColor}
+                                  url={c.author.avatarUrl}
+                                  size={26}
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                                      <span className="font-bold text-ink">{c.author.fullName}</span>
+                                      <span className="text-mute">@{c.author.pseudo}</span>
+                                      <span className="text-mute">· {formatRelative(c.createdAt)}</span>
+                                      {isModified && (
+                                        <span className="text-[11px] italic text-mute">(modifié)</span>
+                                      )}
+                                    </div>
+                                    {canEditComment && !isEditingThis && (
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingCommentId(c.id);
+                                            setEditingCommentText(c.content);
+                                          }}
+                                          aria-label="Modifier le commentaire"
+                                          title="Modifier"
+                                          className="p-1 rounded-md hover:bg-yel text-mute hover:text-ink transition-colors"
+                                        >
+                                          <Pencil size={13} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={deletingCommentId === c.id}
+                                          onClick={() => handleDeleteComment(idea.id, c.id)}
+                                          aria-label="Supprimer le commentaire"
+                                          title="Supprimer"
+                                          className="p-1 rounded-md hover:bg-[#FFD6E5] text-mute hover:text-hi transition-colors"
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {isEditingThis ? (
+                                    <div className="mt-1.5 space-y-1.5">
+                                      <textarea
+                                        rows={2}
+                                        maxLength={2000}
+                                        value={editingCommentText}
+                                        onChange={(e) => setEditingCommentText(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter" && !e.shiftKey) {
+                                            e.preventDefault();
+                                            handleSaveCommentEdit(idea.id, c.id);
+                                          } else if (e.key === "Escape") {
+                                            setEditingCommentId(null);
+                                            setEditingCommentText("");
+                                          }
+                                        }}
+                                        className="brut-field !min-h-[38px] !py-1.5 !px-2.5 text-sm"
+                                      />
+                                      <div className="flex items-center justify-end gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={savingCommentEdit}
+                                          onClick={() => {
+                                            setEditingCommentId(null);
+                                            setEditingCommentText("");
+                                          }}
+                                          className="px-2.5 py-1 rounded-lg border-2 border-ink bg-white hover:bg-tint text-xs font-bold inline-flex items-center gap-1"
+                                        >
+                                          <X size={12} /> Annuler
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={savingCommentEdit || !editingCommentText.trim()}
+                                          onClick={() => handleSaveCommentEdit(idea.id, c.id)}
+                                          className="px-2.5 py-1 rounded-lg border-2 border-ink bg-yel hover:brightness-95 text-xs font-bold inline-flex items-center gap-1"
+                                        >
+                                          <Check size={12} /> Enregistrer
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <p className="text-sm mt-0.5 whitespace-pre-line break-words">
+                                      {renderCommentText(c.content)}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          submitIdeaComment(idea.id);
+                        }}
+                        className="flex items-end gap-2"
+                      >
+                        {user && (
+                          <span className="hidden sm:inline-flex mb-1">
+                            <Avatar
+                              name={user.fullName}
+                              color={user.avatarColor}
+                              url={user.avatarUrl}
+                              size={28}
+                            />
+                          </span>
+                        )}
+                        <textarea
+                          rows={1}
+                          maxLength={2000}
+                          value={commentInputs[idea.id] || ""}
+                          onChange={(e) =>
+                            setCommentInputs((prev) => ({ ...prev, [idea.id]: e.target.value }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              submitIdeaComment(idea.id);
+                            }
+                          }}
+                          placeholder="Écrire un commentaire (@pseudo pour mentionner)..."
+                          className="brut-field !min-h-[40px] !py-2 text-sm resize-y"
+                        />
+                        <button
+                          type="submit"
+                          disabled={
+                            submittingComment[idea.id] || !(commentInputs[idea.id] || "").trim()
+                          }
+                          className="brut-btn brut-btn-sm shrink-0"
+                        >
+                          <Send size={14} />
+                          <span>{submittingComment[idea.id] ? "Envoi..." : "Publier"}</span>
+                        </button>
+                      </form>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}

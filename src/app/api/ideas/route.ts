@@ -8,7 +8,7 @@ import {
   IDEA_DESCRIPTION_MAX_LENGTH,
   parseIdeaAttachment,
 } from "@/lib/ideas";
-import { getLeadRoleForCategory, slugify } from "@/lib/utils";
+import { getLeadRoleForCategory, slugify, truncateProjectDescription } from "@/lib/utils";
 
 const ideaAttachmentSchema = z.object({
   name: z.string().trim().min(1).max(180),
@@ -64,13 +64,25 @@ export async function GET(req: NextRequest) {
       ...(status ? { status } : {}),
     },
     include: {
-      author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+      author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
       pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
       votes: { select: { userId: true } },
       project: { select: { id: true, name: true } },
     },
     orderBy: { createdAt: "desc" },
   });
+
+  const commentCounts = ideas.length
+    ? await prisma.comment.groupBy({
+        by: ["targetId"],
+        where: {
+          targetType: "IDEA",
+          targetId: { in: ideas.map((i) => i.id) },
+        },
+        _count: { _all: true },
+      })
+    : [];
+  const commentCountMap = new Map(commentCounts.map((c) => [c.targetId, c._count._all]));
 
   const formatted = ideas.map((i) => ({
     id: i.id,
@@ -84,6 +96,7 @@ export async function GET(req: NextRequest) {
     project: i.project,
     voteCount: i.votes.length,
     hasVoted: i.votes.some((v) => v.userId === auth.user.id),
+    commentCount: commentCountMap.get(i.id) || 0,
     createdAt: i.createdAt,
   }));
 
@@ -126,13 +139,13 @@ export async function POST(req: NextRequest) {
         votes: { create: [{ userId: auth.user.id }] },
       },
       include: {
-        author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+        author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
         pole: { select: { id: true, slug: true, name: true } },
       },
     });
 
     return NextResponse.json(
-      { idea: { ...formatIdea(idea), voteCount: 1, hasVoted: true } },
+      { idea: { ...formatIdea(idea), voteCount: 1, hasVoted: true, commentCount: 0 } },
       { status: 201 }
     );
   } catch (err) {
@@ -250,13 +263,22 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ idea: formatIdea(updated) });
     }
 
-    const priv = await requireCoordinatorOrAdmin();
-    if ("error" in priv) return priv.error;
-
     if (transformToProject) {
+      if (idea.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Seul le créateur de cette idée ou l'administrateur peut la transformer en projet." },
+          { status: 403 }
+        );
+      }
       if (idea.status === "TRANSFORMEE") {
         return NextResponse.json(
           { error: "Cette idée a déjà été transformée en projet." },
+          { status: 400 }
+        );
+      }
+      if (idea.status === "REFUSEE") {
+        return NextResponse.json(
+          { error: "Une idée refusée ne peut pas être transformée en projet." },
           { status: 400 }
         );
       }
@@ -272,9 +294,10 @@ export async function PATCH(req: NextRequest) {
       const slug = `${slugify(idea.title) || "projet"}-${Date.now().toString(36)}`;
       const leadRole = getLeadRoleForCategory(projCategory);
       const parsedAtt = parseIdeaAttachment(idea.attachment);
-      const projectDescription =
+      const fullIdeaDescription =
         idea.description ||
         (parsedAtt ? `Description dans le fichier joint : ${parsedAtt.name}` : "");
+      const projectDescription = truncateProjectDescription(fullIdeaDescription);
 
       const project = await prisma.$transaction(async (tx) => {
         const created = await tx.project.create({
@@ -295,7 +318,7 @@ export async function PATCH(req: NextRequest) {
               })),
             },
             ...(projCategory === "AUDIOVISUEL"
-              ? { videoProduction: { create: { synopsis: projectDescription, stage: "IDEE" } } }
+              ? { videoProduction: { create: { synopsis: fullIdeaDescription, stage: "IDEE" } } }
               : {}),
           },
         });
@@ -334,16 +357,21 @@ export async function PATCH(req: NextRequest) {
         return created;
       });
 
-      await createNotification({
-        userId: idea.authorId,
-        type: "IDEA_VALIDATED",
-        title: "Idée transformée en projet !",
-        content: `Votre idée « ${idea.title} » est devenue un projet actif.`,
-        linkUrl: `/projects/${project.id}`,
-      });
+      if (idea.authorId !== auth.user.id) {
+        await createNotification({
+          userId: idea.authorId,
+          type: "IDEA_VALIDATED",
+          title: "Idée transformée en projet !",
+          content: `Votre idée « ${idea.title} » est devenue un projet actif.`,
+          linkUrl: `/projects/${project.id}`,
+        });
+      }
 
       return NextResponse.json({ project });
     }
+
+    const priv = await requireCoordinatorOrAdmin();
+    if ("error" in priv) return priv.error;
 
     if (status) {
       const updated = await prisma.idea.update({
@@ -389,7 +417,10 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    await prisma.idea.delete({ where: { id } });
+    await prisma.$transaction([
+      prisma.comment.deleteMany({ where: { targetType: "IDEA", targetId: id } }),
+      prisma.idea.delete({ where: { id } }),
+    ]);
     return NextResponse.json({ ok: true });
   } catch (err) {
     const e = safeErrorResponse(err);

@@ -9,11 +9,23 @@ import {
   parseNeededProfiles,
   sanitizeNeededProfiles,
 } from "@/lib/projects";
-import { computeProgress, getLeadRoleForCategory, slugify } from "@/lib/utils";
+import {
+  computeProgress,
+  getLeadRoleForCategory,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
+  slugify,
+} from "@/lib/utils";
 
 const createProjectSchema = z.object({
   name: z.string().min(2, "Nom du projet requis.").max(100),
-  description: z.string().max(1000).optional(),
+  description: z
+    .string()
+    .trim()
+    .max(
+      PROJECT_DESCRIPTION_MAX_LENGTH,
+      `La description doit aller à l'essentiel (${PROJECT_DESCRIPTION_MAX_LENGTH} caractères max).`
+    )
+    .optional(),
   objectives: z.string().max(1000).optional(),
   category: z.enum(["DEVELOPPEMENT", "AUDIOVISUEL", "CLIENT", "INTERNE", "COLLABORATION"]),
   githubUrl: z.string().max(300).nullable().optional(),

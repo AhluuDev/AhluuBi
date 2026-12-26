@@ -224,7 +224,17 @@ async function run() {
     assert(rUnknown.status === 404 && rUnknown.text.includes("Page introuvable"), "Route inconnue doit afficher la 404");
     console.log("✅ 7. Isolation stricte des espaces réservés (API 403 + pages 404 personnalisée)");
 
-    // 8. Private project visibility & SSE private channel guard
+    // 8. Private project visibility & SSE private channel guard (+ 250-char essential description limit)
+    const rTooLongDesc = await admin.req("/api/projects", {
+      method: "POST",
+      body: JSON.stringify({
+        name: `Projet Trop Long ${stamp}`,
+        description: "x".repeat(251),
+        category: "DEVELOPPEMENT",
+      }),
+    });
+    assert(rTooLongDesc.status === 400, "Une description de projet > 250 caractères doit retourner 400");
+
     const rProj = await admin.req("/api/projects", {
       method: "POST",
       body: JSON.stringify({
@@ -265,7 +275,7 @@ async function run() {
     assert((await admin.req(`/api/tasks/${taskId}`, { method: "DELETE" })).status === 200, "Suppression tâche échouée");
     console.log("✅ 9. Cycle CRUD tâches validé");
 
-    // 10. Idea create + vote toggle
+    // 10. Idea create + vote toggle + comments (POST/GET/PATCH/DELETE + count)
     const rIdeaCreate = await admin.req("/api/ideas", {
       method: "POST",
       body: JSON.stringify({ title: `Idée E2E ${stamp}`, description: "Description de test idée" }),
@@ -278,7 +288,84 @@ async function run() {
       body: JSON.stringify({ ideaId, toggleVote: true }),
     });
     assert(rVote.status === 200 && rVote.json.hasVoted === true, "Vote idée échoué");
-    console.log("✅ 10. Boîte à idées (création & vote unique) validée");
+
+    const rIdeaComment = await member.req("/api/comments", {
+      method: "POST",
+      body: JSON.stringify({
+        targetType: "IDEA",
+        targetId: ideaId,
+        content: "Super idée pour le prochain sprint !",
+      }),
+    });
+    assert(rIdeaComment.status === 201, `Commentaire idée échoué (${rIdeaComment.status})`);
+    const ideaCommentId = (rIdeaComment.json.comment as { id: string }).id;
+
+    const rIdeaList = await member.req("/api/ideas");
+    const listedIdea = (rIdeaList.json.ideas as { id: string; commentCount: number }[]).find(
+      (i) => i.id === ideaId
+    );
+    assert(listedIdea?.commentCount === 1, "Le compteur commentCount de l'idée doit valoir 1");
+
+    const rGetIdeaComments = await member.req(`/api/comments?targetType=IDEA&targetId=${ideaId}`);
+    assert(
+      rGetIdeaComments.status === 200 &&
+        (rGetIdeaComments.json.comments as unknown[]).length === 1,
+      "Lecture des commentaires de l'idée échouée"
+    );
+
+    const rForbiddenCommentEdit = await cm.req("/api/comments", {
+      method: "PATCH",
+      body: JSON.stringify({ id: ideaCommentId, content: "Tentative non autorisée" }),
+    });
+    assert(rForbiddenCommentEdit.status === 403, "Un autre membre non-admin ne doit pas modifier le commentaire");
+
+    const rEditIdeaComment = await member.req("/api/comments", {
+      method: "PATCH",
+      body: JSON.stringify({ id: ideaCommentId, content: "Super idée (modifiée) !" }),
+    });
+    assert(
+      rEditIdeaComment.status === 200 &&
+        (rEditIdeaComment.json.comment as { content: string }).content === "Super idée (modifiée) !",
+      "Modification du commentaire par son auteur échouée"
+    );
+
+    const rDelIdeaComment = await member.req(`/api/comments?id=${ideaCommentId}`, {
+      method: "DELETE",
+    });
+    assert(rDelIdeaComment.status === 200, "Suppression du commentaire par son auteur échouée");
+
+    // Seul le créateur de l'idée ou l'admin peut transformer une idée en projet (un coordinateur tiers doit recevoir 403)
+    const rCmTransformForbidden = await cm.req("/api/ideas", {
+      method: "PATCH",
+      body: JSON.stringify({ ideaId, transformToProject: true }),
+    });
+    assert(
+      rCmTransformForbidden.status === 403,
+      "Un coordinateur qui n'est pas l'auteur de l'idée ne doit pas pouvoir la transformer en projet (403)"
+    );
+
+    const rMemberIdea = await member.req("/api/ideas", {
+      method: "POST",
+      body: JSON.stringify({
+        title: `Idée Membre ${stamp}`,
+        description: "Idée créée par un membre standard",
+      }),
+    });
+    assert(rMemberIdea.status === 201, "Création idée par membre échouée");
+    const memberIdeaId = (rMemberIdea.json.idea as { id: string }).id;
+    createdIdeaIds.push(memberIdeaId);
+
+    const rAuthorTransform = await member.req("/api/ideas", {
+      method: "PATCH",
+      body: JSON.stringify({ ideaId: memberIdeaId, transformToProject: true }),
+    });
+    assert(
+      rAuthorTransform.status === 200 && Boolean((rAuthorTransform.json.project as { id?: string })?.id),
+      "Le créateur de l'idée doit pouvoir la transformer en projet"
+    );
+    createdProjectIds.push((rAuthorTransform.json.project as { id: string }).id);
+
+    console.log("✅ 10. Boîte à idées (création, vote, commentaires CRUD & transformation réservée auteur/admin) validée");
 
     // 11. Invitations: reject non-Gmail, create Gmail, verify public token, resend (PATCH), revoke (DELETE)
     const rBadInv = await admin.req("/api/invitations", {
@@ -417,6 +504,7 @@ async function run() {
       await prisma.project.deleteMany({ where: { id: { in: createdProjectIds } } }).catch(() => {});
     }
     if (createdIdeaIds.length) {
+      await prisma.comment.deleteMany({ where: { targetType: "IDEA", targetId: { in: createdIdeaIds } } }).catch(() => {});
       await prisma.idea.deleteMany({ where: { id: { in: createdIdeaIds } } }).catch(() => {});
     }
     if (createdInvitationEmails.length) {

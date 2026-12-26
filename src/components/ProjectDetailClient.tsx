@@ -40,9 +40,11 @@ import {
   formatRelative,
   formatShortDate,
   getGoogleDriveEmbedUrl,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
   PROJECT_ROLE_LABELS,
   PROJECT_STATUS_LABELS,
   TASK_PRIORITY_LABELS,
+  truncateProjectDescription,
   VIDEO_STAGES,
 } from "@/lib/utils";
 
@@ -189,6 +191,10 @@ export function ProjectDetailClient() {
   const [editingProfiles, setEditingProfiles] = useState(false);
   const [profilesDraft, setProfilesDraft] = useState<string[]>([]);
 
+  // Short description editing
+  const [editingDesc, setEditingDesc] = useState(false);
+  const [descDraft, setDescDraft] = useState("");
+
   // Phase form
   const [phaseName, setPhaseName] = useState("");
   const [phaseType, setPhaseType] = useState("REALISATION");
@@ -267,6 +273,7 @@ export function ProjectDetailClient() {
       "removeMemberId" in payload ||
       "updateMemberProfile" in payload ||
       "neededProfiles" in payload ||
+      "description" in payload ||
       "status" in payload
     ) {
       invalidateCached("projects:");
@@ -534,7 +541,71 @@ export function ProjectDetailClient() {
                 {project.name}
                 <span className="text-av">.</span>
               </h1>
-              <p className="text-sm text-mute mt-1 max-w-2xl">{project.description}</p>
+              {editingDesc ? (
+                <div className="mt-2 max-w-2xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-mute">Description (l’essentiel)</span>
+                    <span className="text-[11px] font-semibold text-mute tabular-nums">
+                      {descDraft.length} / {PROJECT_DESCRIPTION_MAX_LENGTH}
+                    </span>
+                  </div>
+                  <textarea
+                    rows={2}
+                    maxLength={PROJECT_DESCRIPTION_MAX_LENGTH}
+                    value={descDraft}
+                    onChange={(e) =>
+                      setDescDraft(e.target.value.slice(0, PROJECT_DESCRIPTION_MAX_LENGTH))
+                    }
+                    placeholder="En 1 ou 2 phrases : l’essentiel du projet (250 caractères max)..."
+                    className="brut-field !py-2 text-sm"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingDesc(false)}
+                      className="brut-btn brut-btn-sec brut-btn-sm"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await patchProject(
+                          { description: descDraft.trim() },
+                          "Description mise à jour !"
+                        );
+                        setEditingDesc(false);
+                      }}
+                      className="brut-btn brut-btn-sm"
+                    >
+                      Enregistrer
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 mt-1 max-w-2xl">
+                  <p className="text-sm text-mute line-clamp-2">
+                    {truncateProjectDescription(project.description) ||
+                      "Aucune description renseignée."}
+                  </p>
+                  {perms.canManage && !perms.isClosed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDescDraft(
+                          (project.description || "").trim().slice(0, PROJECT_DESCRIPTION_MAX_LENGTH)
+                        );
+                        setEditingDesc(true);
+                      }}
+                      title="Modifier la description"
+                      aria-label="Modifier la description"
+                      className="p-1 rounded-md hover:bg-tint text-mute hover:text-ink transition-colors shrink-0"
+                    >
+                      <Pencil size={13} strokeWidth={2.2} />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2.5 flex-wrap md:max-w-[48%] lg:max-w-none lg:shrink-0 self-end md:self-start ml-auto">
