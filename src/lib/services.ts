@@ -147,8 +147,10 @@ export async function notifyMentions(params: {
     where: {
       pseudo: { in: pseudos },
       status: "ACTIF",
-      id: { not: params.authorId },
-      ...(params.allowedUserIds ? { id: { in: params.allowedUserIds } } : {}),
+      id: params.allowedUserIds
+        ? { in: params.allowedUserIds.filter((uid) => uid !== params.authorId) }
+        : { not: params.authorId },
+      ...(params.allowedUserIds ? {} : { role: { not: "EXTERNE" } }),
     },
     select: { id: true },
   });

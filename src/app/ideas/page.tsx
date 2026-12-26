@@ -113,7 +113,11 @@ export default function IdeasPage() {
   const [editingCommentText, setEditingCommentText] = useState("");
   const [savingCommentEdit, setSavingCommentEdit] = useState(false);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+  const [memberPseudos, setMemberPseudos] = useState<string[]>(
+    () => getCached<string[]>("member-pseudos") || []
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const commentInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   const loadIdeas = useCallback(async () => {
     const cacheKey = `ideas:${sort}`;
@@ -373,6 +377,22 @@ export default function IdeasPage() {
     setOpenComments((prev) => ({ ...prev, [ideaId]: willOpen }));
     if (willOpen) {
       loadComments(ideaId);
+      if (memberPseudos.length === 0) {
+        fetch("/api/members")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (Array.isArray(d?.members)) {
+              const pseudos = d.members
+                .map((m: { pseudo?: string }) => m.pseudo)
+                .filter((p: unknown): p is string => typeof p === "string" && p.length > 0);
+              setCached("member-pseudos", pseudos);
+              setMemberPseudos(pseudos);
+            }
+          });
+      }
+      setTimeout(() => {
+        commentInputRefs.current[ideaId]?.focus();
+      }, 40);
     }
   }
 
@@ -808,6 +828,40 @@ export default function IdeasPage() {
                         </div>
                       )}
 
+                      {(() => {
+                        const draft = commentInputs[idea.id] || "";
+                        const mentionMatch = draft.match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
+                        const query = mentionMatch ? mentionMatch[1].toLowerCase() : null;
+                        const suggestions =
+                          query !== null
+                            ? memberPseudos
+                                .filter(
+                                  (p) =>
+                                    p !== user?.pseudo && p.toLowerCase().startsWith(query)
+                                )
+                                .slice(0, 6)
+                            : [];
+                        if (suggestions.length === 0) return null;
+                        return (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {suggestions.map((pseudo) => (
+                              <button
+                                key={pseudo}
+                                type="button"
+                                onClick={() => {
+                                  const next = draft.replace(/@([a-zA-Z0-9_.-]*)$/, `@${pseudo} `);
+                                  setCommentInputs((prev) => ({ ...prev, [idea.id]: next }));
+                                  commentInputRefs.current[idea.id]?.focus();
+                                }}
+                                className="px-2 py-0.5 rounded-full border border-ink bg-yel/70 hover:bg-yel text-xs font-bold"
+                              >
+                                @{pseudo}
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
+
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
@@ -826,6 +880,9 @@ export default function IdeasPage() {
                           </span>
                         )}
                         <textarea
+                          ref={(el) => {
+                            commentInputRefs.current[idea.id] = el;
+                          }}
                           rows={1}
                           maxLength={2000}
                           value={commentInputs[idea.id] || ""}

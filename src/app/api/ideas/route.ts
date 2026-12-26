@@ -8,6 +8,7 @@ import {
   IDEA_DESCRIPTION_MAX_LENGTH,
   parseIdeaAttachment,
 } from "@/lib/ideas";
+import { ensureProjectSchema } from "@/lib/projects";
 import { getLeadRoleForCategory, slugify, truncateProjectDescription } from "@/lib/utils";
 
 const ideaAttachmentSchema = z.object({
@@ -168,7 +169,6 @@ export async function PATCH(req: NextRequest) {
       status,
       transformToProject,
       category,
-      leadId,
       editIdea,
       title,
       description,
@@ -181,7 +181,6 @@ export async function PATCH(req: NextRequest) {
       status?: "OUVERTE" | "RETENUE" | "REFUSEE";
       transformToProject?: boolean;
       category?: "DEVELOPPEMENT" | "AUDIOVISUEL" | "CLIENT" | "INTERNE" | "COLLABORATION";
-      leadId?: string;
       editIdea?: boolean;
       title?: string;
       description?: string;
@@ -255,7 +254,7 @@ export async function PATCH(req: NextRequest) {
           poleId: parsed.data.projectCategory === "COLLABORATION" ? null : parsed.data.poleId || null,
         },
         include: {
-          author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+          author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
           pole: { select: { id: true, slug: true, name: true, color: true, softBg: true } },
           project: { select: { id: true, name: true } },
         },
@@ -283,6 +282,8 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
+      await ensureProjectSchema();
+
       const projCategory =
         category ||
         (idea.projectCategory === "COLLABORATION"
@@ -290,7 +291,7 @@ export async function PATCH(req: NextRequest) {
           : idea.pole?.slug === "audiovisuel"
           ? "AUDIOVISUEL"
           : "DEVELOPPEMENT");
-      const projLeadId = leadId || idea.authorId;
+      const projLeadId = idea.authorId;
       const slug = `${slugify(idea.title) || "projet"}-${Date.now().toString(36)}`;
       const leadRole = getLeadRoleForCategory(projCategory);
       const parsedAtt = parseIdeaAttachment(idea.attachment);
@@ -312,10 +313,7 @@ export async function PATCH(req: NextRequest) {
             originIdeaId: idea.id,
             startDate: new Date(),
             members: {
-              create: Array.from(new Set([projLeadId, idea.authorId, auth.user.id])).map((uid) => ({
-                userId: uid,
-                projectRole: uid === projLeadId ? leadRole : "COLLABORATEUR",
-              })),
+              create: [{ userId: projLeadId, projectRole: leadRole }],
             },
             ...(projCategory === "AUDIOVISUEL"
               ? { videoProduction: { create: { synopsis: fullIdeaDescription, stage: "IDEE" } } }
@@ -330,9 +328,7 @@ export async function PATCH(req: NextRequest) {
             isPrivate: true,
             projectId: created.id,
             members: {
-              create: Array.from(new Set([projLeadId, idea.authorId, auth.user.id])).map((userId) => ({
-                userId,
-              })),
+              create: [{ userId: projLeadId }],
             },
           },
         });

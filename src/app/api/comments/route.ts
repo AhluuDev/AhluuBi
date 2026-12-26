@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
 
   const targetType = req.nextUrl.searchParams.get("targetType");
   const targetId = req.nextUrl.searchParams.get("targetId");
-  if (!targetType || !targetId) {
+  if (!targetType || !targetId || !["TASK", "RESOURCE", "IDEA"].includes(targetType)) {
     return NextResponse.json({ error: "Paramètres requis." }, { status: 400 });
   }
 
