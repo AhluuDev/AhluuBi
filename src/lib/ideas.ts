@@ -7,7 +7,7 @@ export interface IdeaAttachment {
   size?: number;
 }
 
-export const IDEA_DESCRIPTION_MAX_LENGTH = 20000;
+export const IDEA_DESCRIPTION_MAX_LENGTH = 1000;
 
 let ideaSchemaReady = false;
 

@@ -25,7 +25,7 @@ import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
 import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { formatRelative, IDEA_STATUS_LABELS } from "@/lib/utils";
 
-const MAX_DESC_LENGTH = 20000;
+const MAX_DESC_LENGTH = 1000;
 const COLLAPSE_DESC_LENGTH = 380;
 
 interface IdeaAttachment {
@@ -189,8 +189,8 @@ export default function IdeasPage() {
       body: JSON.stringify({ ideaId, ...body }),
     });
     if (res.ok) {
+      invalidateCached("ideas:");
       if (body.transformToProject) {
-        invalidateCached("ideas:");
         invalidateCached("projects");
       }
       toast(msg);
@@ -479,7 +479,7 @@ export default function IdeasPage() {
     }
   }
 
-  const canManage = user?.role === "ADMIN" || user?.role === "COORDINATEUR";
+  const isAdmin = user?.role === "ADMIN";
 
   return (
     <AppShell>
@@ -641,7 +641,7 @@ export default function IdeasPage() {
                           Voir le projet →
                         </Link>
                       )}
-                      {canManage && idea.status === "OUVERTE" && (
+                      {isAdmin && idea.status === "OUVERTE" && (
                         <button
                           type="button"
                           onClick={() => handleAction(idea.id, { status: "RETENUE" }, "Idée retenue !")}
@@ -650,7 +650,7 @@ export default function IdeasPage() {
                           <CheckCircle2 size={14} /> Retenir
                         </button>
                       )}
-                      {(idea.author.id === user?.id || user?.role === "ADMIN") &&
+                      {(idea.author.id === user?.id || isAdmin) &&
                         idea.status !== "TRANSFORMEE" &&
                         idea.status !== "REFUSEE" && (
                           <button
@@ -667,17 +667,18 @@ export default function IdeasPage() {
                             <Rocket size={14} /> Transformer en projet
                           </button>
                         )}
-                      {canManage && idea.status === "OUVERTE" && (
+                      {isAdmin && idea.status === "OUVERTE" && (
                         <button
                           type="button"
                           onClick={() => handleAction(idea.id, { status: "REFUSEE" }, "Idée refusée.")}
+                          aria-label="Refuser l'idée"
                           className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi"
-                          title="Refuser"
+                          title="Refuser l'idée"
                         >
                           <XCircle size={15} />
                         </button>
                       )}
-                      {(idea.author.id === user?.id || user?.role === "ADMIN") && (
+                      {idea.author.id === user?.id && (
                         <>
                           <button
                             type="button"
@@ -955,7 +956,11 @@ export default function IdeasPage() {
               <label className="block text-sm font-bold">
                 Description {attachment ? "(optionnelle)" : "*"}
               </label>
-              <span className="text-[11px] font-semibold text-mute tabular-nums">
+              <span
+                className={`text-[11px] font-semibold tabular-nums ${
+                  description.length > MAX_DESC_LENGTH ? "text-hi" : "text-mute"
+                }`}
+              >
                 {description.length.toLocaleString("fr-FR")} / {MAX_DESC_LENGTH.toLocaleString("fr-FR")}
               </span>
             </div>

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireCoordinatorOrAdmin, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { createNotification, safeErrorResponse } from "@/lib/services";
 import {
   ensureIdeaSchema,
@@ -216,9 +216,9 @@ export async function PATCH(req: NextRequest) {
       projectCategory !== undefined ||
       attachment !== undefined
     ) {
-      if (idea.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
+      if (idea.authorId !== auth.user.id) {
         return NextResponse.json(
-          { error: "Seul l'auteur de cette idée ou l'administrateur peut la modifier." },
+          { error: "Seul le créateur de cette idée peut la modifier." },
           { status: 403 }
         );
       }
@@ -366,10 +366,22 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ project });
     }
 
-    const priv = await requireCoordinatorOrAdmin();
-    if ("error" in priv) return priv.error;
-
     if (status) {
+      if (auth.user.role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Seul l'administrateur peut retenir ou refuser une idée." },
+          { status: 403 }
+        );
+      }
+      if (!["OUVERTE", "RETENUE", "REFUSEE"].includes(status)) {
+        return NextResponse.json({ error: "Statut invalide." }, { status: 400 });
+      }
+      if (idea.status === "TRANSFORMEE") {
+        return NextResponse.json(
+          { error: "Cette idée a déjà été transformée en projet." },
+          { status: 400 }
+        );
+      }
       const updated = await prisma.idea.update({
         where: { id: ideaId },
         data: { status },
@@ -406,9 +418,9 @@ export async function DELETE(req: NextRequest) {
     if (!idea) {
       return NextResponse.json({ error: "Idée introuvable." }, { status: 404 });
     }
-    if (idea.authorId !== auth.user.id && auth.user.role !== "ADMIN") {
+    if (idea.authorId !== auth.user.id) {
       return NextResponse.json(
-        { error: "Seul l'auteur de cette idée ou l'administrateur peut la supprimer." },
+        { error: "Seul le créateur de cette idée peut la supprimer." },
         { status: 403 }
       );
     }

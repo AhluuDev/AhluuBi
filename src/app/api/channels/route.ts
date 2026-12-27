@@ -62,7 +62,14 @@ export async function GET() {
       team: ch.team,
       project: ch.project,
       dmPartner,
-      lastMessage: ch.messages[0] || null,
+      lastMessage: ch.messages[0]
+        ? {
+            content: ch.messages[0].content,
+            createdAt: ch.messages[0].createdAt,
+            authorId: ch.messages[0].authorId,
+            author: ch.messages[0].author,
+          }
+        : null,
       messageCount: ch._count.messages,
     };
   });

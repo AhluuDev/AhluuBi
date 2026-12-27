@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Hash, Lock, Plus, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -18,7 +18,45 @@ interface ChannelItem {
   type: string;
   isPrivate: boolean;
   dmPartner: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null } | null;
-  lastMessage: { content: string; author: { fullName: string } } | null;
+  lastMessage: {
+    content: string;
+    createdAt?: string;
+    authorId?: string;
+    author: { fullName: string };
+  } | null;
+}
+
+const CHANNEL_POLL_MS = 20000;
+
+function channelSeenKey(userId: string) {
+  return `ahluu_channel_seen_${userId}`;
+}
+
+function readChannelSeen(userId: string): Record<string, string> | null {
+  try {
+    const raw = localStorage.getItem(channelSeenKey(userId));
+    return raw ? (JSON.parse(raw) as Record<string, string>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeChannelSeen(userId: string, map: Record<string, string>) {
+  try {
+    localStorage.setItem(channelSeenKey(userId), JSON.stringify(map));
+  } catch {
+    // storage unavailable (private mode) — dots simply stay in memory
+  }
+}
+
+function UnreadDot() {
+  return (
+    <span
+      aria-label="Nouveaux messages"
+      title="Nouveaux messages"
+      className="ml-auto w-2.5 h-2.5 rounded-full bg-hi border border-ink flex-none animate-pulse"
+    />
+  );
 }
 
 function MessagesContent() {
@@ -34,12 +72,51 @@ function MessagesContent() {
     return (cachedChannels.find((c) => c.slug === "general") || cachedChannels[0]).id;
   });
   const [loading, setLoading] = useState(!cachedChannels);
+  const [channelSeen, setChannelSeen] = useState<Record<string, string>>({});
+  const [seenReady, setSeenReady] = useState(false);
+  const channelsRef = useRef<ChannelItem[]>(cachedChannels || []);
+  channelsRef.current = channels;
 
   const [dmModalOpen, setDmModalOpen] = useState(false);
-  const [members, setMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string }[]>([]);
+  const [members, setMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl?: string | null }[]>([]);
   const [newChOpen, setNewChOpen] = useState(false);
   const [newChName, setNewChName] = useState("");
   const [newChDesc, setNewChDesc] = useState("");
+
+  useEffect(() => {
+    if (!user?.id) {
+      setChannelSeen({});
+      setSeenReady(false);
+      return;
+    }
+    const stored = readChannelSeen(user.id);
+    if (stored) {
+      setChannelSeen(stored);
+      setSeenReady(true);
+    } else {
+      const initial = { __baseline: new Date().toISOString() };
+      writeChannelSeen(user.id, initial);
+      setChannelSeen(initial);
+      setSeenReady(true);
+    }
+  }, [user?.id]);
+
+  const markChannelSeen = useCallback(
+    (chId: string, lastMsgIso?: string) => {
+      if (!user?.id || !chId) return;
+      const lastMs = lastMsgIso ? new Date(lastMsgIso).getTime() : 0;
+      const stamp = new Date(Math.max(Date.now(), lastMs) + 1).toISOString();
+      setChannelSeen((prev) => {
+        const prevMs = prev[chId] ? new Date(prev[chId]).getTime() : 0;
+        const nextMs = new Date(stamp).getTime();
+        if (prevMs >= nextMs) return prev;
+        const next = { ...prev, [chId]: stamp };
+        writeChannelSeen(user.id, next);
+        return next;
+      });
+    },
+    [user?.id]
+  );
 
   const loadChannels = useCallback(async (preferredChannelId?: string) => {
     const res = await fetch("/api/channels", { cache: "no-store" });
@@ -71,6 +148,51 @@ function MessagesContent() {
   useEffect(() => {
     loadChannels(initialChannel || undefined);
   }, [loadChannels, initialChannel]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadChannels();
+      }
+    }, CHANNEL_POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") loadChannels();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user?.id, loadChannels]);
+
+  useEffect(() => {
+    if (!seenReady || !activeId) return;
+    const active = channelsRef.current.find((c) => c.id === activeId);
+    markChannelSeen(activeId, active?.lastMessage?.createdAt);
+  }, [seenReady, activeId, channels, markChannelSeen]);
+
+  const selectChannel = useCallback(
+    (ch: ChannelItem) => {
+      setActiveId(ch.id);
+      markChannelSeen(ch.id, ch.lastMessage?.createdAt);
+    },
+    [markChannelSeen]
+  );
+
+  const hasUnread = useCallback(
+    (ch: ChannelItem): boolean => {
+      if (!seenReady || !user?.id || ch.id === activeId) return false;
+      const lastIso = ch.lastMessage?.createdAt;
+      if (!lastIso) return false;
+      if (ch.lastMessage?.authorId === user.id) return false;
+      const lastMs = new Date(lastIso).getTime();
+      const seenIso = channelSeen[ch.id] || channelSeen.__baseline;
+      if (!seenIso) return false;
+      return lastMs > new Date(seenIso).getTime();
+    },
+    [seenReady, user?.id, activeId, channelSeen]
+  );
 
   async function openDmModal() {
     setDmModalOpen(true);
@@ -117,6 +239,9 @@ function MessagesContent() {
   const publicChannels = channels.filter((c) => ["GENERAL", "POLE", "TEAM"].includes(c.type));
   const projectChannels = channels.filter((c) => c.type === "PROJECT" || c.type === "HACKATHON");
   const dmChannels = channels.filter((c) => c.type === "DM");
+  const publicUnread = publicChannels.filter(hasUnread).length;
+  const projectUnread = projectChannels.filter(hasUnread).length;
+  const dmUnread = dmChannels.filter(hasUnread).length;
 
   return (
     <div className="h-[calc(100vh-3.5rem)] lg:h-screen flex flex-col md:flex-row">
@@ -158,50 +283,83 @@ function MessagesContent() {
           ) : (
             <>
               <div>
-                <p className="text-[11px] font-bold uppercase text-mute px-2 mb-1">Canaux</p>
-                {publicChannels.map((ch) => (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => setActiveId(ch.id)}
-                    className={`w-full text-left flex items-center gap-2 px-2.5 py-2 rounded-xl text-sm font-medium border-2 transition-colors ${
-                      activeId === ch.id
-                        ? "bg-yel border-ink font-bold shadow-brut-sm"
-                        : "border-transparent hover:bg-tint"
-                    }`}
-                  >
-                    <Hash size={15} className="text-mute flex-none" />
-                    <span className="truncate">{ch.name}</span>
-                  </button>
-                ))}
+                <div className="flex items-center gap-1.5 px-2 mb-1">
+                  <p className="text-[11px] font-bold uppercase text-mute">Canaux</p>
+                  {publicUnread > 0 && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-hi text-white leading-none">
+                      {publicUnread}
+                    </span>
+                  )}
+                </div>
+                {publicChannels.map((ch) => {
+                  const unread = hasUnread(ch);
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => selectChannel(ch)}
+                      className={`w-full text-left flex items-center gap-2 px-2.5 py-2 rounded-xl text-sm border-2 transition-colors ${
+                        activeId === ch.id
+                          ? "bg-yel border-ink font-bold shadow-brut-sm"
+                          : unread
+                          ? "border-transparent font-bold text-ink hover:bg-tint"
+                          : "border-transparent font-medium hover:bg-tint"
+                      }`}
+                    >
+                      <Hash size={15} className="text-mute flex-none" />
+                      <span className="truncate">{ch.name}</span>
+                      {unread && <UnreadDot />}
+                    </button>
+                  );
+                })}
               </div>
 
               {projectChannels.length > 0 && (
                 <div>
-                  <p className="text-[11px] font-bold uppercase text-mute px-2 mb-1">
-                    Projets & Hackathons
-                  </p>
-                  {projectChannels.map((ch) => (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => setActiveId(ch.id)}
-                      className={`w-full text-left flex items-center gap-2 px-2.5 py-2 rounded-xl text-sm font-medium border-2 transition-colors ${
-                        activeId === ch.id
-                          ? "bg-yel border-ink font-bold shadow-brut-sm"
-                          : "border-transparent hover:bg-tint"
-                      }`}
-                    >
-                      <Lock size={13} className="text-acc flex-none" />
-                      <span className="truncate">{ch.name}</span>
-                    </button>
-                  ))}
+                  <div className="flex items-center gap-1.5 px-2 mb-1">
+                    <p className="text-[11px] font-bold uppercase text-mute">
+                      Projets & Hackathons
+                    </p>
+                    {projectUnread > 0 && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-hi text-white leading-none">
+                        {projectUnread}
+                      </span>
+                    )}
+                  </div>
+                  {projectChannels.map((ch) => {
+                    const unread = hasUnread(ch);
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => selectChannel(ch)}
+                        className={`w-full text-left flex items-center gap-2 px-2.5 py-2 rounded-xl text-sm border-2 transition-colors ${
+                          activeId === ch.id
+                            ? "bg-yel border-ink font-bold shadow-brut-sm"
+                            : unread
+                            ? "border-transparent font-bold text-ink hover:bg-tint"
+                            : "border-transparent font-medium hover:bg-tint"
+                        }`}
+                      >
+                        <Lock size={13} className="text-acc flex-none" />
+                        <span className="truncate">{ch.name}</span>
+                        {unread && <UnreadDot />}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
               <div>
                 <div className="flex items-center justify-between px-2 mb-1">
-                  <p className="text-[11px] font-bold uppercase text-mute">Messages privés</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-[11px] font-bold uppercase text-mute">Messages privés</p>
+                    {dmUnread > 0 && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-hi text-white leading-none">
+                        {dmUnread}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={openDmModal}
@@ -210,30 +368,36 @@ function MessagesContent() {
                     + Écrire
                   </button>
                 </div>
-                {dmChannels.map((ch) => (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => setActiveId(ch.id)}
-                    className={`w-full text-left flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium border-2 transition-colors ${
-                      activeId === ch.id
-                        ? "bg-yel border-ink font-bold shadow-brut-sm"
-                        : "border-transparent hover:bg-tint"
-                    }`}
-                  >
-                    {ch.dmPartner ? (
-                      <Avatar
-                        name={ch.dmPartner.fullName}
-                        color={ch.dmPartner.avatarColor}
-                        url={ch.dmPartner.avatarUrl}
-                        size={22}
-                      />
-                    ) : (
-                      <MessageSquare size={15} />
-                    )}
-                    <span className="truncate">{ch.displayName}</span>
-                  </button>
-                ))}
+                {dmChannels.map((ch) => {
+                  const unread = hasUnread(ch);
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => selectChannel(ch)}
+                      className={`w-full text-left flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm border-2 transition-colors ${
+                        activeId === ch.id
+                          ? "bg-yel border-ink font-bold shadow-brut-sm"
+                          : unread
+                          ? "border-transparent font-bold text-ink hover:bg-tint"
+                          : "border-transparent font-medium hover:bg-tint"
+                      }`}
+                    >
+                      {ch.dmPartner ? (
+                        <Avatar
+                          name={ch.dmPartner.fullName}
+                          color={ch.dmPartner.avatarColor}
+                          url={ch.dmPartner.avatarUrl}
+                          size={22}
+                        />
+                      ) : (
+                        <MessageSquare size={15} />
+                      )}
+                      <span className="truncate">{ch.displayName}</span>
+                      {unread && <UnreadDot />}
+                    </button>
+                  );
+                })}
                 {dmChannels.length === 0 && (
                   <p className="text-xs text-mute px-2 py-1">Aucune conversation privée.</p>
                 )}
@@ -277,7 +441,7 @@ function MessagesContent() {
               onClick={() => startDm(m.id)}
               className="w-full text-left flex items-center gap-3 p-2.5 rounded-xl border-2 border-ink bg-white hover:bg-tint transition-colors"
             >
-              <Avatar name={m.fullName} color={m.avatarColor} size={32} />
+              <Avatar name={m.fullName} color={m.avatarColor} url={m.avatarUrl} size={32} />
               <div>
                 <p className="font-bold text-sm">{m.fullName}</p>
                 <p className="text-xs text-mute">@{m.pseudo}</p>

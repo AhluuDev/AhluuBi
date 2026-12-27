@@ -234,6 +234,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!matchedKey) return;
     const stored = readSeenMap(user.id);
     if (!stored.initialized) return;
+    if (matchedKey === "/messages" && stored.map["/messages"]) {
+      const chKey = `ahluu_channel_seen_${user.id}`;
+      try {
+        if (!window.localStorage.getItem(chKey)) {
+          window.localStorage.setItem(
+            chKey,
+            JSON.stringify({ __baseline: stored.map["/messages"] })
+          );
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+    }
     const latestIso = badgeSnapshot?.latest[matchedKey];
     const notifIso = badgeSnapshot?.unreadNotif[matchedKey];
     const maxEventMs = Math.max(
