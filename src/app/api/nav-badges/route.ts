@@ -103,7 +103,10 @@ export async function GET() {
     else if (n.type === "IDEA_VALIDATED") bump("/ideas", n.createdAt);
     else if (n.type === "HACKATHON_REQUEST") bump("/hackathons", n.createdAt);
     else if (n.type === "ANNOUNCEMENT") bump("/", n.createdAt);
-    else if (n.type === "MENTION") {
+    else if (n.type === "MESSAGE") {
+      if (n.linkUrl?.startsWith("/projects/")) bump("/projects", n.createdAt);
+      bump("/messages", n.createdAt);
+    } else if (n.type === "MENTION") {
       if (n.linkUrl?.startsWith("/ideas")) bump("/ideas", n.createdAt);
       else if (n.linkUrl?.startsWith("/tasks")) bump("/tasks", n.createdAt);
       else if (n.linkUrl?.startsWith("/resources")) bump("/resources", n.createdAt);

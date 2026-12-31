@@ -7,6 +7,7 @@ import { sendPushToUsers } from "./push";
 type NotificationType =
   | "TASK_ASSIGNED"
   | "MENTION"
+  | "MESSAGE"
   | "COMMENT"
   | "IDEA_VALIDATED"
   | "PROJECT_INVITE"
@@ -20,6 +21,7 @@ const NOTIFICATION_EMAIL_META: Record<
 > = {
   TASK_ASSIGNED: { badge: "Tâche assignée", badgeColor: "#FF6B1A", ctaLabel: "Voir la tâche" },
   MENTION: { badge: "Mention", badgeColor: "#2D5BFF", ctaLabel: "Voir le message" },
+  MESSAGE: { badge: "Message", badgeColor: "#2D5BFF", ctaLabel: "Voir le message" },
   COMMENT: { badge: "Commentaire", badgeColor: "#2D5BFF", ctaLabel: "Voir le commentaire" },
   IDEA_VALIDATED: { badge: "Boîte à idées", badgeColor: "#FFC93C", ctaLabel: "Voir l’idée" },
   PROJECT_INVITE: { badge: "Projet", badgeColor: "#2D5BFF", ctaLabel: "Ouvrir le projet" },
@@ -155,7 +157,7 @@ export async function notifyMentions(params: {
   skipPushUserIds?: string[];
 }) {
   const pseudos = extractMentions(params.text);
-  if (!pseudos.length) return;
+  if (!pseudos.length) return [];
 
   const hasMentionAll =
     params.allowMentionAll !== false && pseudos.includes("tous");
@@ -199,12 +201,13 @@ export async function notifyMentions(params: {
     }
   }
 
-  if (allIds.size === 0) return;
+  if (allIds.size === 0) return [];
 
   const skipPushSet = new Set(params.skipPushUserIds || []);
+  const notifiedIds = Array.from(allIds);
 
   await Promise.all(
-    Array.from(allIds).map((userId) => {
+    notifiedIds.map((userId) => {
       const isDirect = directIds.has(userId);
       return createNotification({
         userId,
@@ -218,6 +221,83 @@ export async function notifyMentions(params: {
       });
     })
   );
+
+  return notifiedIds;
+}
+
+export async function notifyChannelMessage(params: {
+  recipientIds: string[];
+  title: string;
+  content: string;
+  linkUrl: string;
+  channelLinkPrefix: string;
+}) {
+  if (!params.recipientIds.length) return;
+  const now = new Date();
+
+  await Promise.all(
+    params.recipientIds.map(async (userId) => {
+      try {
+        const existingUnread = await prisma.notification.findFirst({
+          where: {
+            userId,
+            type: "MESSAGE",
+            isRead: false,
+            linkUrl: { startsWith: params.channelLinkPrefix },
+          },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        });
+
+        const notification = existingUnread
+          ? await prisma.notification.update({
+              where: { id: existingUnread.id },
+              data: {
+                title: params.title,
+                content: params.content,
+                linkUrl: params.linkUrl,
+                createdAt: now,
+              },
+            })
+          : await prisma.notification.create({
+              data: {
+                userId,
+                type: "MESSAGE",
+                title: params.title,
+                content: params.content,
+                linkUrl: params.linkUrl,
+              },
+            });
+
+        emitRealtime({
+          type: "notification:new",
+          userId,
+          payload: notification,
+        });
+      } catch (err) {
+        console.error("notifyChannelMessage error:", err);
+      }
+    })
+  );
+}
+
+export async function markChannelNotificationsRead(
+  userId: string,
+  channelLinkPrefix: string
+) {
+  try {
+    await prisma.notification.updateMany({
+      where: {
+        userId,
+        isRead: false,
+        type: { in: ["MESSAGE", "MENTION"] },
+        linkUrl: { startsWith: channelLinkPrefix },
+      },
+      data: { isRead: true },
+    });
+  } catch {
+    // ignore non-critical read sync errors
+  }
 }
 
 export function userSummarySelect() {

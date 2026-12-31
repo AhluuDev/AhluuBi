@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, CheckCheck } from "lucide-react";
+import { Bell, CheckCheck, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { EmptyState, ListSkeleton } from "@/components/Brand";
@@ -86,7 +86,7 @@ export default function NotificationsPage() {
               Notifications<span className="text-av">.</span>
             </h1>
             <p className="text-mute mt-0.5">
-              Tâches assignées, mentions @pseudo, annonces et demandes d’équipe.
+              Messages privés, messages de groupe, mentions @pseudo / @tous, tâches et annonces.
             </p>
           </div>
           <button type="button" onClick={markAllRead} className="brut-btn brut-btn-sec brut-btn-sm">
@@ -117,7 +117,7 @@ export default function NotificationsPage() {
                 }`}
               >
                 <span className="p-2 rounded-xl border-2 border-ink bg-white flex-none">
-                  <Bell size={16} />
+                  {n.type === "MESSAGE" ? <MessageSquare size={16} /> : <Bell size={16} />}
                 </span>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">

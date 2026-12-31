@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { safeErrorResponse } from "@/lib/services";
+import { markChannelNotificationsRead, safeErrorResponse } from "@/lib/services";
 
 export async function GET() {
   const auth = await requireUser();
@@ -204,11 +204,17 @@ export async function PATCH(req: NextRequest) {
     }
 
     const now = new Date();
-    await prisma.channelMember.upsert({
-      where: { channelId_userId: { channelId, userId: auth.user.id } },
-      create: { channelId, userId: auth.user.id, lastReadAt: now },
-      update: { lastReadAt: now },
-    });
+    const channelLinkPrefix = ch.projectId
+      ? `/projects/${ch.projectId}?tab=chat`
+      : `/messages?channel=${channelId}`;
+    await Promise.all([
+      prisma.channelMember.upsert({
+        where: { channelId_userId: { channelId, userId: auth.user.id } },
+        create: { channelId, userId: auth.user.id, lastReadAt: now },
+        update: { lastReadAt: now },
+      }),
+      markChannelNotificationsRead(auth.user.id, channelLinkPrefix),
+    ]);
 
     return NextResponse.json({ ok: true, lastReadAt: now.toISOString() });
   } catch (err) {

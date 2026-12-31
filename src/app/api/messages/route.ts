@@ -4,7 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { requireUser, type SafeUser } from "@/lib/auth";
 import { emitRealtime } from "@/lib/events";
 import { sendPushToUsers } from "@/lib/push";
-import { notifyMentions, safeErrorResponse } from "@/lib/services";
+import {
+  markChannelNotificationsRead,
+  notifyChannelMessage,
+  notifyMentions,
+  safeErrorResponse,
+} from "@/lib/services";
 import { extractMentions } from "@/lib/utils";
 
 async function canAccessChannel(user: SafeUser, channelId: string) {
@@ -54,13 +59,19 @@ export async function GET(req: NextRequest) {
 
   if (!q) {
     const now = new Date();
-    await prisma.channelMember
-      .upsert({
-        where: { channelId_userId: { channelId, userId: auth.user.id } },
-        create: { channelId, userId: auth.user.id, lastReadAt: now },
-        update: { lastReadAt: now },
-      })
-      .catch(() => {});
+    const channelLinkPrefix = access.projectId
+      ? `/projects/${access.projectId}?tab=chat`
+      : `/messages?channel=${access.id}`;
+    await Promise.all([
+      prisma.channelMember
+        .upsert({
+          where: { channelId_userId: { channelId, userId: auth.user.id } },
+          create: { channelId, userId: auth.user.id, lastReadAt: now },
+          update: { lastReadAt: now },
+        })
+        .catch(() => {}),
+      markChannelNotificationsRead(auth.user.id, channelLinkPrefix),
+    ]);
   }
 
   const messages = await prisma.message.findMany({
@@ -267,10 +278,15 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const channelLinkPrefix = access.projectId
+      ? `/projects/${access.projectId}?tab=chat`
+      : `/messages?channel=${access.id}`;
+
+    let mentionedUserIds: string[] = [];
     if (hasContent) {
       const restrictedChannel =
         access.type === "PROJECT" || access.type === "HACKATHON" || access.type === "DM";
-      await notifyMentions({
+      mentionedUserIds = await notifyMentions({
         text: created.content,
         authorId: auth.user.id,
         authorName: auth.user.fullName,
@@ -280,6 +296,24 @@ export async function POST(req: NextRequest) {
         groupMemberIds: isGroupChannel ? pushRecipientIds : undefined,
         allowMentionAll: isGroupChannel,
         skipPushUserIds: pushRecipientIds,
+      });
+    }
+
+    const mentionedSet = new Set(mentionedUserIds);
+    const messageNotifRecipients = pushRecipientIds.filter((uid) => !mentionedSet.has(uid));
+    if (messageNotifRecipients.length > 0) {
+      await notifyChannelMessage({
+        recipientIds: messageNotifRecipients,
+        title:
+          access.type === "DM"
+            ? `Message privé · ${auth.user.fullName}`
+            : `Message · #${access.name}`,
+        content:
+          access.type === "DM"
+            ? previewBody
+            : `${auth.user.fullName} : ${previewBody}`,
+        linkUrl,
+        channelLinkPrefix,
       });
     }
 

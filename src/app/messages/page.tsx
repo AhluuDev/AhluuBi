@@ -41,7 +41,7 @@ function UnreadDot() {
 }
 
 function MessagesContent() {
-  const { user, toast } = useAuth();
+  const { user, toast, refreshNavBadges } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialChannel = searchParams.get("channel");
@@ -73,8 +73,10 @@ function MessagesContent() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ channelId: chId }),
-    }).catch(() => {});
-  }, []);
+    })
+      .then(() => refreshNavBadges())
+      .catch(() => {});
+  }, [refreshNavBadges]);
 
   const loadChannels = useCallback(async (preferredChannelId?: string) => {
     const res = await fetch("/api/channels", { cache: "no-store" });
