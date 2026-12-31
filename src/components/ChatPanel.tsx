@@ -302,17 +302,20 @@ export function ChatPanel({
   channelId,
   channelTitle,
   channelDescription,
+  highlightMessageId = null,
   compact = false,
 }: {
   channelId: string;
   channelTitle: string;
   channelDescription?: string;
+  highlightMessageId?: string | null;
   compact?: boolean;
 }) {
   const { user, toast } = useAuth();
   const [searchQ, setSearchQ] = useState("");
   const debouncedSearchQ = useDebouncedValue(searchQ, 220);
   const [messages, setMessages] = useState<ChatMessage[]>(() => getCached<ChatMessage[]>(`messages:${channelId}`) || []);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -324,6 +327,10 @@ export function ChatPanel({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [sendingVoice, setSendingVoice] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledHighlightRef = useRef<string | null>(null);
+  const fetchedHighlightRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipNextBottomScrollRef = useRef(Boolean(highlightMessageId));
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const reqSeqRef = useRef(0);
@@ -477,9 +484,89 @@ export function ChatPanel({
     };
   }, [channelId]);
 
+  const focusAndHighlightMessage = useCallback((msgId: string) => {
+    setHighlightedId(msgId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedId((cur) => (cur === msgId ? null : cur));
+    }, 4000);
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`msg-${msgId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }, []);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!highlightMessageId) return;
+    skipNextBottomScrollRef.current = true;
+    if (lastScrolledHighlightRef.current !== highlightMessageId) {
+      setSearchQ("");
+    }
+  }, [highlightMessageId]);
+
+  useEffect(() => {
+    if (!highlightMessageId) return;
+    if (lastScrolledHighlightRef.current === highlightMessageId) return;
+    const exists = messages.some((m) => m.id === highlightMessageId);
+    if (!exists) {
+      if (fetchedHighlightRef.current !== highlightMessageId) {
+        fetchedHighlightRef.current = highlightMessageId;
+        loadMessagesRef.current();
+      }
+      return;
+    }
+    lastScrolledHighlightRef.current = highlightMessageId;
+    skipNextBottomScrollRef.current = true;
+    focusAndHighlightMessage(highlightMessageId);
+  }, [highlightMessageId, messages, focusAndHighlightMessage]);
+
+  useEffect(() => {
+    const onFocusMsg = (ev: Event) => {
+      const msgId = (ev as CustomEvent<{ messageId?: string }>).detail?.messageId;
+      if (!msgId) return;
+      lastScrolledHighlightRef.current = null;
+      fetchedHighlightRef.current = null;
+      skipNextBottomScrollRef.current = true;
+      const el = document.getElementById(`msg-${msgId}`);
+      if (el) {
+        lastScrolledHighlightRef.current = msgId;
+        focusAndHighlightMessage(msgId);
+      } else {
+        loadMessagesRef.current();
+      }
+    };
+    window.addEventListener("ahluu:focus-message", onFocusMsg);
+    return () => window.removeEventListener("ahluu:focus-message", onFocusMsg);
+  }, [focusAndHighlightMessage]);
+
+  const prevMsgCountRef = useRef(0);
+  useEffect(() => {
+    const count = messages.length;
+    if (count === 0) {
+      prevMsgCountRef.current = 0;
+      return;
+    }
+    if (skipNextBottomScrollRef.current) {
+      if (highlightMessageId && !messages.some((m) => m.id === highlightMessageId)) {
+        return;
+      }
+      skipNextBottomScrollRef.current = false;
+      prevMsgCountRef.current = count;
+      return;
+    }
+    if (count !== prevMsgCountRef.current) {
+      prevMsgCountRef.current = count;
+      endRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, highlightMessageId]);
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -789,10 +876,16 @@ export function ChatPanel({
               {}
             );
 
+            const isHighlighted = highlightedId === m.id;
             return (
               <div
                 key={m.id}
-                className="group relative flex items-start gap-2.5 sm:gap-3 hover:bg-bg/70 -mx-1.5 sm:-mx-2 px-1.5 sm:px-2 py-1.5 rounded-xl transition-colors"
+                id={`msg-${m.id}`}
+                className={`group relative flex items-start gap-2.5 sm:gap-3 -mx-1.5 sm:-mx-2 px-1.5 sm:px-2 py-1.5 rounded-xl transition-all duration-300 ${
+                  isHighlighted
+                    ? "bg-yel/80 ring-2 ring-ink shadow-brut-sm"
+                    : "hover:bg-bg/70"
+                }`}
               >
                 <Avatar
                   name={m.author.fullName}

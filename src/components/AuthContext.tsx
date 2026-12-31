@@ -281,6 +281,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user?.id, user?.role, refreshNavBadges]);
 
+  // Handle click navigation messages from the Service Worker (Web Push notifications)
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data?.type !== "NOTIFICATION_NAVIGATE" || typeof data.url !== "string") return;
+      if (!data.url.startsWith("/")) return;
+      event.ports?.[0]?.postMessage({ ok: true });
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      if (currentFull === data.url) {
+        try {
+          const parsed = new URL(data.url, window.location.origin);
+          const msgId = parsed.searchParams.get("message");
+          if (msgId) {
+            window.dispatchEvent(
+              new CustomEvent("ahluu:focus-message", { detail: { messageId: msgId } })
+            );
+          }
+        } catch {
+          // ignore invalid url
+        }
+        return;
+      }
+      router.push(data.url);
+    };
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", onSwMessage);
+    };
+  }, [router]);
+
   const logout = useCallback(async () => {
     await unsubscribeCurrentDevicePush();
     await fetch("/api/auth/logout", { method: "POST" });

@@ -84,9 +84,11 @@ export async function GET(req: NextRequest) {
         include: { user: { select: { id: true, fullName: true } } },
       },
     },
-    orderBy: { createdAt: "asc" },
+    orderBy: { createdAt: "desc" },
     take: 150,
   });
+
+  messages.reverse();
 
   const formatted = messages.map((m) => ({
     ...m,
@@ -185,8 +187,8 @@ export async function POST(req: NextRequest) {
     });
 
     const linkUrl = access.projectId
-      ? `/projects/${access.projectId}`
-      : `/messages?channel=${access.id}`;
+      ? `/projects/${access.projectId}?tab=chat&message=${created.id}`
+      : `/messages?channel=${access.id}&message=${created.id}`;
 
     // Determine authorized push recipients for this channel (excluding sender)
     let pushRecipientIds: string[] = [];

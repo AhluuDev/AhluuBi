@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { getCurrentUser, getProjectAccess } from "@/lib/auth";
 import { ProjectDetailClient } from "@/components/ProjectDetailClient";
@@ -25,5 +25,9 @@ export default async function ProjectDetailPage({
   if (!access.project || (!access.canView && !isClosedGuestOwnProject && !isInternalOverview)) {
     notFound();
   }
-  return <ProjectDetailClient />;
+  return (
+    <Suspense fallback={null}>
+      <ProjectDetailClient />
+    </Suspense>
+  );
 }

@@ -46,6 +46,12 @@ self.addEventListener("push", (event) => {
                 clientUrl.searchParams.get("channel") === destUrl.searchParams.get("channel")
               );
             }
+            if (destUrl.searchParams.has("tab")) {
+              return (
+                clientUrl.pathname === destUrl.pathname &&
+                clientUrl.searchParams.get("tab") === destUrl.searchParams.get("tab")
+              );
+            }
             return clientUrl.pathname === destUrl.pathname;
           } catch {
             return false;
@@ -66,22 +72,61 @@ self.addEventListener("push", (event) => {
   );
 });
 
+function navigateExistingClient(client, targetUrl, fullTarget) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (handled) => {
+      if (settled) return;
+      settled = true;
+      resolve(handled);
+    };
+    try {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => finish(true);
+      client.postMessage(
+        { type: "NOTIFICATION_NAVIGATE", url: targetUrl },
+        [channel.port2]
+      );
+      setTimeout(() => finish(false), 350);
+    } catch {
+      finish(false);
+    }
+  }).then(async (handled) => {
+    if (!handled && "navigate" in client && client.url !== fullTarget) {
+      try {
+        await client.navigate(fullTarget);
+      } catch {
+        // ignore navigation restrictions on some mobile browsers
+      }
+    }
+    if ("focus" in client) {
+      try {
+        await client.focus();
+      } catch {
+        // ignore focus errors
+      }
+    }
+  });
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || "/messages";
+  const rawUrl = event.notification.data?.url;
+  const targetUrl = typeof rawUrl === "string" && rawUrl.startsWith("/") ? rawUrl : "/messages";
   const fullTarget = new URL(targetUrl, self.location.origin).href;
 
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((windowClients) => {
-        for (const client of windowClients) {
-          if ("focus" in client && client.url.startsWith(self.location.origin)) {
-            if ("navigate" in client && client.url !== fullTarget) {
-              return client.navigate(fullTarget).then(() => client.focus());
-            }
-            return client.focus();
-          }
+        const sameOrigin = windowClients.filter(
+          (c) => "focus" in c && c.url.startsWith(self.location.origin)
+        );
+        const preferred =
+          sameOrigin.find((c) => c.focused || c.visibilityState === "visible") ||
+          sameOrigin[0];
+        if (preferred) {
+          return navigateExistingClient(preferred, targetUrl, fullTarget);
         }
         if (self.clients.openWindow) {
           return self.clients.openWindow(fullTarget);

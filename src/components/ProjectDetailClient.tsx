@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -129,6 +129,9 @@ const KANBAN_COLS = [
 export function ProjectDetailClient() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const targetMessageId = searchParams.get("message");
   const { user, refreshUser, toast } = useAuth();
   const cachedProj = id
     ? getCached<{
@@ -165,7 +168,34 @@ export function ProjectDetailClient() {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!cachedProj);
-  const [tab, setTab] = useState<"overview" | "kanban" | "video" | "files" | "chat" | "history">("overview");
+  const [tab, setTab] = useState<"overview" | "kanban" | "video" | "files" | "chat" | "history">(
+    () => {
+      if (
+        tabParam === "kanban" ||
+        tabParam === "video" ||
+        tabParam === "files" ||
+        tabParam === "chat" ||
+        tabParam === "history"
+      ) {
+        return tabParam;
+      }
+      return "overview";
+    }
+  );
+  useEffect(() => {
+    if (!tabParam) return;
+    if (
+      tabParam === "overview" ||
+      tabParam === "kanban" ||
+      tabParam === "video" ||
+      tabParam === "files" ||
+      tabParam === "chat" ||
+      tabParam === "history"
+    ) {
+      if (tabParam !== "overview" && perms.isPublicOverview) return;
+      setTab(tabParam);
+    }
+  }, [tabParam, targetMessageId, perms.isPublicOverview]);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
@@ -1406,6 +1436,7 @@ export function ProjectDetailClient() {
             channelId={project.channel.id}
             channelTitle={`#${project.channel.name}`}
             channelDescription="Canal privé réservé aux participants de ce projet."
+            highlightMessageId={targetMessageId}
             compact
           />
         )}

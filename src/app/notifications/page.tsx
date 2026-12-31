@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Bell, CheckCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
@@ -24,6 +25,7 @@ const NOTIF_CACHE_KEY = "notifications";
 
 export default function NotificationsPage() {
   const { setUnreadNotifications, toast } = useAuth();
+  const router = useRouter();
   const cached = getCached<NotifItem[]>(NOTIF_CACHE_KEY);
   const [items, setItems] = useState<NotifItem[]>(cached || []);
   const [loading, setLoading] = useState(!cached);
@@ -106,9 +108,12 @@ export default function NotificationsPage() {
             {items.map((n) => (
               <div
                 key={n.id}
-                onClick={() => !n.isRead && markRead(n.id)}
+                onClick={() => {
+                  if (!n.isRead) markRead(n.id);
+                  if (n.linkUrl) router.push(n.linkUrl);
+                }}
                 className={`border-2 border-ink rounded-2xl p-4 flex items-start gap-3.5 cursor-pointer transition-colors ${
-                  n.isRead ? "bg-white" : "bg-yel shadow-brut-sm"
+                  n.isRead ? "bg-white hover:bg-bg/50" : "bg-yel shadow-brut-sm hover:bg-yel/85"
                 }`}
               >
                 <span className="p-2 rounded-xl border-2 border-ink bg-white flex-none">
@@ -125,7 +130,10 @@ export default function NotificationsPage() {
                   {n.linkUrl && (
                     <Link
                       href={n.linkUrl}
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!n.isRead) markRead(n.id);
+                      }}
                       className="inline-flex text-xs font-bold text-acc hover:underline mt-1.5"
                     >
                       Ouvrir →

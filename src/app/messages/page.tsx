@@ -1,7 +1,7 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Hash, Lock, Plus, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
@@ -42,8 +42,10 @@ function UnreadDot() {
 
 function MessagesContent() {
   const { user, toast } = useAuth();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialChannel = searchParams.get("channel");
+  const targetMessageId = searchParams.get("message");
 
   const cachedChannels = getCached<ChannelItem[]>("channels");
   const [channels, setChannels] = useState<ChannelItem[]>(cachedChannels || []);
@@ -102,6 +104,9 @@ function MessagesContent() {
   }, [initialChannel]);
 
   useEffect(() => {
+    if (initialChannel) {
+      setActiveId(initialChannel);
+    }
     loadChannels(initialChannel || undefined);
   }, [loadChannels, initialChannel]);
 
@@ -131,8 +136,9 @@ function MessagesContent() {
     (ch: ChannelItem) => {
       setActiveId(ch.id);
       markChannelRead(ch.id);
+      router.replace(`/messages?channel=${encodeURIComponent(ch.id)}`, { scroll: false });
     },
-    [markChannelRead]
+    [markChannelRead, router]
   );
 
   const hasUnread = useCallback(
@@ -369,6 +375,9 @@ function MessagesContent() {
                     : `#${activeChannel.name}`
                 }
                 channelDescription={activeChannel.description}
+                highlightMessageId={
+                  activeChannel.id === initialChannel ? targetMessageId : null
+                }
               />
             </div>
           ) : loading ? (
