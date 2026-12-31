@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { BellRing, BellOff, Send, X } from "lucide-react";
+import { BellRing, BellOff, X } from "lucide-react";
 import { useAuth } from "@/components/AuthContext";
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -177,26 +177,7 @@ export function usePushNotifications() {
     }
   }, [busy, toast]);
 
-  const sendTest = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await fetch("/api/push/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ testOnly: true }),
-      });
-      if (res.ok) {
-        toast("Notification de test envoyée !");
-      } else {
-        toast("Échec de l'envoi du test.", "error");
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, toast]);
-
-  return { status, busy, enable, disable, sendTest };
+  return { status, busy, enable, disable };
 }
 
 export async function unsubscribeCurrentDevicePush(): Promise<void> {
@@ -269,7 +250,7 @@ export function PushBanner() {
 }
 
 export function PushToggleControl({ compact = false }: { compact?: boolean }) {
-  const { status, busy, enable, disable, sendTest } = usePushNotifications();
+  const { status, busy, enable, disable } = usePushNotifications();
 
   if (status === "loading" || status === "unconfigured" || status === "unsupported") {
     return null;
@@ -344,24 +325,14 @@ export function PushToggleControl({ compact = false }: { compact?: boolean }) {
 
       <div className="flex items-center gap-2 shrink-0">
         {status === "active" && (
-          <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={sendTest}
-              className="brut-btn brut-btn-sec brut-btn-sm"
-            >
-              <Send size={13} /> Tester
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={disable}
-              className="brut-btn brut-btn-sec brut-btn-sm"
-            >
-              Désactiver
-            </button>
-          </>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={disable}
+            className="brut-btn brut-btn-sec brut-btn-sm"
+          >
+            Désactiver
+          </button>
         )}
         {status === "inactive" && (
           <button

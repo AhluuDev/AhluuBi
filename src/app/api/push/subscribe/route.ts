@@ -48,25 +48,6 @@ export async function POST(req: NextRequest) {
     await ensurePushSchema();
     const body = await req.json();
 
-    // Allow sending a test push directly to current user's already-registered devices
-    if (body && body.testOnly === true) {
-      if (!isPushConfigured()) {
-        return NextResponse.json(
-          { error: "Les notifications push ne sont pas encore configurées sur le serveur." },
-          { status: 503 }
-        );
-      }
-      const res = await sendPushToUsers([auth.user.id], {
-        title: "Ahluu Bi · Notifications actives",
-        body: `Salut ${auth.user.fullName.split(" ")[0]} ! Vous recevrez désormais vos nouveaux messages ici.`,
-        url: auth.user.role === "EXTERNE" && auth.user.guestProjectId
-          ? `/projects/${auth.user.guestProjectId}`
-          : "/messages",
-        tag: "ahluu-test",
-      });
-      return NextResponse.json({ ok: true, ...res });
-    }
-
     const parsed = subscribeSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
