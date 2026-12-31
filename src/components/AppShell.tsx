@@ -311,60 +311,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </nav>
 
-      {/* Notifications shortcut in sidebar (always visible on desktop & drawer) */}
-      {!isExternal && (
-        <div className="pt-2 mt-2 border-t-2 border-line">
-          <Link
-            href="/notifications"
-            aria-label={
-              isCompact
-                ? unreadNotifications > 0
-                  ? `Notifications (${unreadNotifications})`
-                  : "Notifications"
-                : undefined
-            }
-            onMouseEnter={(e) =>
-              showTip(
-                e,
-                unreadNotifications > 0
-                  ? `Notifications (${unreadNotifications})`
-                  : "Notifications",
-                isCompact
-              )
-            }
-            onFocus={(e) =>
-              showTipAt(
-                e.currentTarget,
-                unreadNotifications > 0
-                  ? `Notifications (${unreadNotifications})`
-                  : "Notifications",
-                isCompact
-              )
-            }
-            onBlur={hideTip}
-            className={`brut-nav relative ${
-              isCompact
-                ? "w-[42px] h-[42px] mx-auto justify-center !p-0 transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:scale-[1.06]"
-                : ""
-            } ${isActive("/notifications") ? "brut-nav-on" : ""}`}
-          >
-            <Bell size={18} strokeWidth={1.9} className="flex-none" />
-            {!isCompact && <span className="truncate flex-1">Notifications</span>}
-            {unreadNotifications > 0 && (
-              <span
-                className={
-                  isCompact
-                    ? "absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-hi text-white text-[10px] font-bold flex items-center justify-center border-2 border-white"
-                    : "min-w-[20px] h-5 px-1.5 rounded-full bg-hi text-white text-[11px] font-bold flex items-center justify-center shrink-0"
-                }
-              >
-                {unreadNotifications > 99 ? "99+" : unreadNotifications}
-              </span>
-            )}
-          </Link>
-        </div>
-      )}
-
       {/* Bottom user profile strip */}
       <div
         className={`pt-3 mt-3 border-t-2 border-line flex items-center gap-2 ${
