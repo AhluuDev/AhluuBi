@@ -6,6 +6,7 @@ import { Bell, CheckCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { EmptyState, ListSkeleton } from "@/components/Brand";
+import { PushToggleControl } from "@/components/PushNotifications";
 import { getCached, setCached } from "@/lib/clientCache";
 import { formatRelative } from "@/lib/utils";
 
@@ -90,6 +91,8 @@ export default function NotificationsPage() {
             <CheckCheck size={16} /> Tout marquer lu
           </button>
         </div>
+
+        <PushToggleControl />
 
         {loading ? (
           <ListSkeleton />

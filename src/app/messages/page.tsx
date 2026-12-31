@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, ListSkeleton, Modal, PageLoader, SkeletonBlock } from "@/components/Brand";
 import { ChatPanel } from "@/components/ChatPanel";
+import { PushBanner, PushToggleControl } from "@/components/PushNotifications";
 import { getCached, setCached } from "@/lib/clientCache";
 
 interface ChannelItem {
@@ -252,6 +253,7 @@ function MessagesContent() {
             Messagerie<span className="text-av">.</span>
           </h1>
           <div className="flex items-center gap-1.5">
+            <PushToggleControl compact />
             {user?.role === "ADMIN" && (
               <button
                 type="button"
@@ -408,27 +410,30 @@ function MessagesContent() {
       </aside>
 
       {/* Active chat area */}
-      <div className="flex-1 min-w-0 p-3 sm:p-5 bg-bg overflow-hidden">
-        {activeChannel ? (
-          <div className="h-full border-2 border-ink rounded-2xl overflow-hidden shadow-brut">
-            <ChatPanel
-              key={activeChannel.id}
-              channelId={activeChannel.id}
-              channelTitle={
-                activeChannel.type === "DM"
-                  ? activeChannel.displayName
-                  : `#${activeChannel.name}`
-              }
-              channelDescription={activeChannel.description}
-            />
-          </div>
-        ) : loading ? (
-          <div className="p-4">
-            <ListSkeleton count={4} />
-          </div>
-        ) : (
-          <PageLoader label="Sélectionnez un canal..." />
-        )}
+      <div className="flex-1 min-w-0 bg-bg overflow-hidden flex flex-col">
+        <PushBanner />
+        <div className="flex-1 min-h-0 p-3 sm:p-5 overflow-hidden">
+          {activeChannel ? (
+            <div className="h-full border-2 border-ink rounded-2xl overflow-hidden shadow-brut">
+              <ChatPanel
+                key={activeChannel.id}
+                channelId={activeChannel.id}
+                channelTitle={
+                  activeChannel.type === "DM"
+                    ? activeChannel.displayName
+                    : `#${activeChannel.name}`
+                }
+                channelDescription={activeChannel.description}
+              />
+            </div>
+          ) : loading ? (
+            <div className="p-4">
+              <ListSkeleton count={4} />
+            </div>
+          ) : (
+            <PageLoader label="Sélectionnez un canal..." />
+          )}
+        </div>
       </div>
 
       {/* Start DM modal */}

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser, type SafeUser } from "@/lib/auth";
 import { emitRealtime } from "@/lib/events";
+import { sendPushToUsers } from "@/lib/push";
 import { notifyMentions, safeErrorResponse } from "@/lib/services";
 
 async function canAccessChannel(user: SafeUser, channelId: string) {
@@ -164,6 +165,80 @@ export async function POST(req: NextRequest) {
       payload: formatted,
     });
 
+    const linkUrl = access.projectId
+      ? `/projects/${access.projectId}`
+      : `/messages?channel=${access.id}`;
+
+    // Determine authorized push recipients for this channel (excluding sender)
+    let pushRecipientIds: string[] = [];
+    if (access.type === "DM") {
+      pushRecipientIds = access.members.map((m) => m.userId);
+    } else if (access.type === "PROJECT" && access.project) {
+      pushRecipientIds = [
+        access.project.leadId,
+        ...access.project.members.map((m) => m.userId),
+        ...access.members.map((m) => m.userId),
+      ];
+    } else if (access.type === "HACKATHON") {
+      pushRecipientIds = access.members.map((m) => m.userId);
+    } else if (access.type === "POLE" && access.poleId) {
+      const users = await prisma.user.findMany({
+        where: {
+          status: "ACTIF",
+          role: { not: "EXTERNE" },
+          OR: [
+            { role: "ADMIN" },
+            { poleId: access.poleId },
+            { poles: { some: { poleId: access.poleId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      pushRecipientIds = users.map((u) => u.id);
+    } else if (access.type === "TEAM" && access.teamId) {
+      const users = await prisma.user.findMany({
+        where: {
+          status: "ACTIF",
+          role: { not: "EXTERNE" },
+          OR: [{ role: "ADMIN" }, { teams: { some: { teamId: access.teamId } } }],
+        },
+        select: { id: true },
+      });
+      pushRecipientIds = users.map((u) => u.id);
+    } else {
+      const users = await prisma.user.findMany({
+        where: { status: "ACTIF", role: { not: "EXTERNE" } },
+        select: { id: true },
+      });
+      pushRecipientIds = users.map((u) => u.id);
+    }
+
+    pushRecipientIds = Array.from(new Set(pushRecipientIds)).filter((uid) => uid !== auth.user.id);
+
+    const firstAttachment = (parsed.data.attachments || [])[0];
+    const isAudioAttachment = Boolean(firstAttachment?.mimeType?.startsWith("audio/"));
+    const previewBody = hasContent
+      ? created.content.slice(0, 180)
+      : isAudioAttachment
+      ? "🎤 Message vocal"
+      : firstAttachment?.name
+      ? `📎 ${firstAttachment.name}`
+      : "Nouveau message";
+
+    const pushTitle =
+      access.type === "DM"
+        ? auth.user.fullName
+        : `${auth.user.fullName} · #${access.name}`;
+
+    if (pushRecipientIds.length > 0) {
+      await sendPushToUsers(pushRecipientIds, {
+        title: pushTitle,
+        body: previewBody,
+        url: linkUrl,
+        tag: `msg-${access.id}`,
+      });
+    }
+
     if (hasContent) {
       const allowedUserIds =
         access.type === "PROJECT" && access.project
@@ -174,8 +249,9 @@ export async function POST(req: NextRequest) {
         authorId: auth.user.id,
         authorName: auth.user.fullName,
         title: `Mention dans #${access.name}`,
-        linkUrl: access.projectId ? `/projects/${access.projectId}` : `/messages?channel=${access.id}`,
+        linkUrl,
         allowedUserIds,
+        skipPushUserIds: pushRecipientIds,
       });
     }
 

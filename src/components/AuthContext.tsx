@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { clearClientCache, setClientCacheOwner } from "@/lib/clientCache";
+import { unsubscribeCurrentDevicePush } from "@/components/PushNotifications";
 
 export interface ClientUser {
   id: string;
@@ -294,6 +295,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id, user?.role, refreshNavBadges]);
 
   const logout = useCallback(async () => {
+    await unsubscribeCurrentDevicePush();
     await fetch("/api/auth/logout", { method: "POST" });
     clearClientCache();
     setUser(null);

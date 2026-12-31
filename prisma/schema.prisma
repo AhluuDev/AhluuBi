@@ -98,6 +98,7 @@ model User {
   socialPosts         SocialPost[]
   assignedClients     Client[]
   clientInteractions  ClientInteraction[]
+  pushSubscriptions   PushSubscription[]
 }
 
 model UserPole {
@@ -675,4 +676,22 @@ model UploadedFile {
   size         Int
   data         Bytes
   createdAt    DateTime @default(now())
+}
+
+// =========================================================
+// NOTIFICATIONS WEB PUSH (PWA / Navigateurs & Mobile)
+// =========================================================
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
 }

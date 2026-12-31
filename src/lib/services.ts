@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { emitRealtime } from "./events";
 import { extractMentions } from "./utils";
 import { isSmtpConfigured, resolveAppUrl, sendNotificationEmail } from "./mailer";
+import { sendPushToUsers } from "./push";
 
 type NotificationType =
   | "TASK_ASSIGNED"
@@ -77,6 +78,7 @@ export async function createNotification(params: {
   content: string;
   linkUrl?: string;
   sendEmail?: boolean;
+  skipPush?: boolean;
 }) {
   try {
     const notification = await prisma.notification.create({
@@ -93,6 +95,15 @@ export async function createNotification(params: {
       userId: params.userId,
       payload: notification,
     });
+
+    if (!params.skipPush) {
+      await sendPushToUsers([params.userId], {
+        title: params.title,
+        body: params.content,
+        url: params.linkUrl || "/notifications",
+        tag: `notif-${params.type.toLowerCase()}`,
+      });
+    }
 
     const shouldSendEmail =
       params.sendEmail !== undefined
@@ -139,6 +150,7 @@ export async function notifyMentions(params: {
   title: string;
   linkUrl: string;
   allowedUserIds?: string[];
+  skipPushUserIds?: string[];
 }) {
   const pseudos = extractMentions(params.text);
   if (!pseudos.length) return;
@@ -155,6 +167,8 @@ export async function notifyMentions(params: {
     select: { id: true },
   });
 
+  const skipPushSet = new Set(params.skipPushUserIds || []);
+
   await Promise.all(
     mentionedUsers.map((u) =>
       createNotification({
@@ -163,6 +177,7 @@ export async function notifyMentions(params: {
         title: params.title,
         content: `${params.authorName} vous a mentionné : "${params.text.slice(0, 120)}"`,
         linkUrl: params.linkUrl,
+        skipPush: skipPushSet.has(u.id),
       })
     )
   );

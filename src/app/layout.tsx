@@ -8,7 +8,18 @@ export const metadata: Metadata = {
   title: "Ahluu Bi — AhluuDev",
   description: "Plateforme collaborative interne du groupe AhluuDev : projets, tâches, équipes, messagerie et ressources.",
   manifest: "/manifest.json",
-  icons: { icon: "/icon.svg" },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Ahluu Bi",
+  },
 };
 
 export const viewport: Viewport = {

@@ -6,6 +6,7 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { AVATAR_PRESETS } from "@/components/AvatarPresets";
 import { Avatar, CategoryTag } from "@/components/Brand";
+import { PushToggleControl } from "@/components/PushNotifications";
 import { AVATAR_COLORS, ROLE_LABELS } from "@/lib/utils";
 
 export default function ProfilePage() {
@@ -255,6 +256,8 @@ export default function ProfilePage() {
             </button>
           </div>
         </form>
+
+        <PushToggleControl />
       </div>
     </AppShell>
   );
