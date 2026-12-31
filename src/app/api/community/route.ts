@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityAccess } from "@/lib/auth";
-import { safeErrorResponse } from "@/lib/services";
+import { createNotification, safeErrorResponse } from "@/lib/services";
+import { SOCIAL_PLATFORM_LABELS } from "@/lib/utils";
 import {
   fetchSocialAccountStats,
   normalizeSocialUrl,
@@ -21,10 +22,10 @@ export async function GET() {
 
   await ensureFollowerSnapshotTable();
 
-  const [accounts, posts] = await Promise.all([
+  const [accounts, posts, cmMembers] = await Promise.all([
     prisma.socialAccount.findMany({
       include: {
-        owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+        owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
         _count: { select: { posts: true } },
       },
       orderBy: { followersCount: "desc" },
@@ -35,6 +36,21 @@ export async function GET() {
         author: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
       },
       orderBy: [{ scheduledAt: "asc" }, { createdAt: "desc" }],
+    }),
+    prisma.user.findMany({
+      where: {
+        status: "ACTIF",
+        role: { not: "EXTERNE" },
+        isCommunityManager: true,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        pseudo: true,
+        avatarColor: true,
+        avatarUrl: true,
+      },
+      orderBy: { fullName: "asc" },
     }),
   ]);
 
@@ -47,6 +63,7 @@ export async function GET() {
   return NextResponse.json({
     accounts,
     posts,
+    cmMembers,
     followerStats,
     stats: {
       totalFollowers,
@@ -86,7 +103,29 @@ const accountSchema = z.object({
     .min(0, "Le nombre de publications doit être positif ou nul."),
   engagementRate: z.number().min(0).max(100).default(0),
   notes: z.string().max(500).optional(),
+  ownerId: z.string().nullable().optional(),
 });
+
+async function validateCmOwnerId(ownerId: string | null | undefined): Promise<{
+  ok: true;
+  ownerId: string | null;
+} | {
+  ok: false;
+  error: string;
+}> {
+  if (!ownerId || !ownerId.trim()) return { ok: true, ownerId: null };
+  const candidate = await prisma.user.findUnique({
+    where: { id: ownerId.trim() },
+    select: { id: true, status: true, role: true, isCommunityManager: true },
+  });
+  if (!candidate || candidate.status !== "ACTIF" || candidate.role === "EXTERNE" || !candidate.isCommunityManager) {
+    return {
+      ok: false,
+      error: "Le responsable désigné doit être un membre actif de l'équipe Community Management.",
+    };
+  }
+  return { ok: true, ownerId: candidate.id };
+}
 
 const postSchema = z.object({
   kind: z.literal("post"),
@@ -158,6 +197,15 @@ export async function POST(req: NextRequest) {
       const followersCount = parsed.data.followersCount;
       const postsCount = parsed.data.postsCount;
 
+      let resolvedOwnerId: string | null = auth.user.isCommunityManager ? auth.user.id : null;
+      if (parsed.data.ownerId !== undefined) {
+        const ownerCheck = await validateCmOwnerId(parsed.data.ownerId);
+        if (!ownerCheck.ok) {
+          return NextResponse.json({ error: ownerCheck.error }, { status: 400 });
+        }
+        resolvedOwnerId = ownerCheck.ownerId;
+      }
+
       const account = await prisma.socialAccount.create({
         data: {
           platform,
@@ -168,16 +216,26 @@ export async function POST(req: NextRequest) {
           postsCount,
           engagementRate: parsed.data.engagementRate,
           notes: parsed.data.notes || "",
-          ownerId: auth.user.id,
+          ownerId: resolvedOwnerId,
         },
         include: {
-          owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+          owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
           _count: { select: { posts: true } },
         },
       });
       await recordFollowerSnapshot(account.id, account.followersCount, account.postsCount).catch((err) => {
         console.warn("[socialSnapshots] create snapshot failed", err);
       });
+      if (resolvedOwnerId && resolvedOwnerId !== auth.user.id) {
+        await createNotification({
+          userId: resolvedOwnerId,
+          type: "SYSTEM",
+          title: `Responsable ${SOCIAL_PLATFORM_LABELS[account.platform] || account.platform}`,
+          content: `${auth.user.fullName} vous a désigné responsable du compte ${account.displayName} (${account.handle}).`,
+          linkUrl: "/community",
+          sendEmail: false,
+        });
+      }
       return NextResponse.json({ account, sync: null }, { status: 201 });
     }
 
@@ -241,7 +299,7 @@ export async function PATCH(req: NextRequest) {
             ...(shouldUpdateName ? { displayName: sync.displayName } : {}),
           },
           include: {
-            owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+            owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
             _count: { select: { posts: true } },
           },
         });
@@ -329,6 +387,15 @@ export async function PATCH(req: NextRequest) {
         data.status = body.status;
       }
       if (body.notes !== undefined) data.notes = String(body.notes).slice(0, 500);
+      if (body.ownerId !== undefined) {
+        const ownerCheck = await validateCmOwnerId(
+          body.ownerId === null ? null : String(body.ownerId)
+        );
+        if (!ownerCheck.ok) {
+          return NextResponse.json({ error: ownerCheck.error }, { status: 400 });
+        }
+        data.ownerId = ownerCheck.ownerId;
+      }
 
       let sync: SocialSyncResult | null = null;
       if (body.followersCount === undefined && nextUrl && nextUrl !== existingBeforeEdit.url) {
@@ -342,10 +409,24 @@ export async function PATCH(req: NextRequest) {
         where: { id: body.id },
         data,
         include: {
-          owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+          owner: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
           _count: { select: { posts: true } },
         },
       });
+      if (
+        account.ownerId &&
+        account.ownerId !== existingBeforeEdit.ownerId &&
+        account.ownerId !== auth.user.id
+      ) {
+        await createNotification({
+          userId: account.ownerId,
+          type: "SYSTEM",
+          title: `Responsable ${SOCIAL_PLATFORM_LABELS[account.platform] || account.platform}`,
+          content: `${auth.user.fullName} vous a désigné responsable du compte ${account.displayName} (${account.handle}).`,
+          linkUrl: "/community",
+          sendEmail: false,
+        });
+      }
       if (
         account.followersCount !== existingBeforeEdit.followersCount ||
         account.postsCount !== existingBeforeEdit.postsCount

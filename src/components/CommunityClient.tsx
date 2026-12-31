@@ -12,15 +12,24 @@ import {
   Pencil,
   Trash2,
   Check,
+  UserCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
-import { CardGridSkeleton, Modal } from "@/components/Brand";
+import { Avatar, CardGridSkeleton, Modal } from "@/components/Brand";
 import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
 import { FollowerStatsPanel } from "@/components/FollowerStatsPanel";
 import type { FollowerStatsPayload } from "@/lib/socialSnapshots";
 import { isPlatformAutoSyncSupported, parseSocialUrl } from "@/lib/socialStats";
 import { formatDateTime, POST_STATUS_LABELS, SOCIAL_PLATFORM_LABELS } from "@/lib/utils";
+
+interface CmMember {
+  id: string;
+  fullName: string;
+  pseudo: string;
+  avatarColor: string;
+  avatarUrl?: string | null;
+}
 
 interface SocialAccount {
   id: string;
@@ -32,6 +41,8 @@ interface SocialAccount {
   postsCount: number;
   status: string;
   notes: string;
+  ownerId?: string | null;
+  owner?: CmMember | null;
   _count: { posts: number };
 }
 
@@ -53,6 +64,7 @@ interface SocialPost {
 interface CommunityPayload {
   accounts: SocialAccount[];
   posts: SocialPost[];
+  cmMembers?: CmMember[];
   followerStats?: FollowerStatsPayload;
   stats: {
     totalFollowers: number;
@@ -74,10 +86,12 @@ const EMPTY_FOLLOWER_STATS: FollowerStatsPayload = {
 };
 
 export function CommunityClient() {
-  const { toast } = useAuth();
+  const { user, toast } = useAuth();
   const cached = getCached<CommunityPayload>("community");
   const [accounts, setAccounts] = useState<SocialAccount[]>(cached?.accounts || []);
   const [posts, setPosts] = useState<SocialPost[]>(cached?.posts || []);
+  const [cmMembers, setCmMembers] = useState<CmMember[]>(cached?.cmMembers || []);
+  const [assigningOwnerId, setAssigningOwnerId] = useState<string | null>(null);
   const [followerStats, setFollowerStats] = useState<FollowerStatsPayload>(
     cached?.followerStats || EMPTY_FOLLOWER_STATS
   );
@@ -117,6 +131,7 @@ export function CommunityClient() {
     url: "",
     followersCount: "",
     postsCount: "",
+    ownerId: "",
   });
 
   const load = useCallback(async () => {
@@ -131,6 +146,7 @@ export function CommunityClient() {
       setCached("community", data);
       setAccounts(data.accounts || []);
       setPosts(data.posts || []);
+      setCmMembers(data.cmMembers || []);
       setFollowerStats(data.followerStats || EMPTY_FOLLOWER_STATS);
       setStats(data.stats);
       if (data.accounts?.[0]) {
@@ -161,6 +177,7 @@ export function CommunityClient() {
 
   function openCreateAccount() {
     setEditingAccount(null);
+    const defaultOwner = cmMembers.some((m) => m.id === user?.id) ? user?.id || "" : "";
     setAccForm({
       platform: "GITHUB",
       handle: "",
@@ -168,6 +185,7 @@ export function CommunityClient() {
       url: "",
       followersCount: "",
       postsCount: "",
+      ownerId: defaultOwner,
     });
     setAccountOpen(true);
   }
@@ -181,8 +199,39 @@ export function CommunityClient() {
       url: acc.url || "",
       followersCount: String(acc.followersCount),
       postsCount: String(acc.postsCount ?? 0),
+      ownerId: acc.ownerId || acc.owner?.id || "",
     });
     setAccountOpen(true);
+  }
+
+  async function assignAccountOwner(acc: SocialAccount, nextOwnerId: string) {
+    setAssigningOwnerId(acc.id);
+    try {
+      const res = await fetch("/api/community", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "account",
+          id: acc.id,
+          ownerId: nextOwnerId || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Impossible de désigner ce responsable.", "error");
+        return;
+      }
+      invalidateCached("community");
+      const chosen = cmMembers.find((m) => m.id === nextOwnerId);
+      toast(
+        chosen
+          ? `${chosen.fullName} est désormais responsable de ${acc.displayName}.`
+          : `Responsable retiré pour ${acc.displayName}.`
+      );
+      await load();
+    } finally {
+      setAssigningOwnerId(null);
+    }
   }
 
   function handleUrlChange(nextUrl: string) {
@@ -227,6 +276,7 @@ export function CommunityClient() {
             url: accForm.url.trim() || null,
             followersCount: followersVal,
             postsCount: postsVal,
+            ownerId: accForm.ownerId || null,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -258,6 +308,7 @@ export function CommunityClient() {
           url: accForm.url.trim() || null,
           followersCount: followersVal,
           postsCount: postsVal,
+          ownerId: accForm.ownerId || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -281,6 +332,7 @@ export function CommunityClient() {
         url: "",
         followersCount: "",
         postsCount: "",
+        ownerId: "",
       });
       await load();
     } finally {
@@ -490,6 +542,45 @@ export function CommunityClient() {
                       </p>
                     </div>
                   </div>
+                  <div className="pt-2.5 border-t border-line space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1 font-bold text-mute">
+                        <UserCheck size={13} /> Responsable CM
+                      </span>
+                      {acc.owner ? (
+                        <span className="inline-flex items-center gap-1.5 min-w-0 font-bold text-ink">
+                          <Avatar
+                            name={acc.owner.fullName}
+                            color={acc.owner.avatarColor}
+                            url={acc.owner.avatarUrl}
+                            size={20}
+                          />
+                          <span className="truncate">{acc.owner.fullName}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-mute">Non assigné</span>
+                      )}
+                    </div>
+                    <select
+                      aria-label={`Responsable de ${acc.displayName}`}
+                      disabled={assigningOwnerId === acc.id}
+                      value={acc.owner?.id || acc.ownerId || ""}
+                      onChange={(e) => assignAccountOwner(acc, e.target.value)}
+                      className="w-full text-xs font-semibold border border-line rounded-lg px-2.5 py-1.5 bg-bg hover:border-ink transition-colors disabled:opacity-60"
+                    >
+                      <option value="">— Non assigné —</option>
+                      {acc.owner && !cmMembers.some((m) => m.id === acc.owner!.id) && (
+                        <option value={acc.owner.id}>
+                          {acc.owner.fullName} (@{acc.owner.pseudo})
+                        </option>
+                      )}
+                      {cmMembers.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.fullName} (@{m.pseudo})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   {!autoSync && (
                     <p className="text-[11px] text-mute">
                       Saisie manuelle (X ne publie pas le compteur sans API officielle).
@@ -690,6 +781,29 @@ export function CommunityClient() {
                 placeholder="Ex. 0, 12..."
               />
             </div>
+          </div>
+          <div>
+            <label htmlFor="cm-account-owner" className="block text-sm font-bold mb-1">
+              Responsable (équipe CM)
+            </label>
+            <select
+              id="cm-account-owner"
+              className="brut-field"
+              value={accForm.ownerId}
+              onChange={(e) => setAccForm({ ...accForm, ownerId: e.target.value })}
+            >
+              <option value="">— Non assigné —</option>
+              {cmMembers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.fullName} (@{m.pseudo})
+                </option>
+              ))}
+            </select>
+            {cmMembers.length === 0 && (
+              <p className="text-xs text-mute mt-1">
+                Aucun membre n’a encore le rôle Community Manager dans l’administration.
+              </p>
+            )}
           </div>
           <div className="flex justify-end gap-2">
             <button
