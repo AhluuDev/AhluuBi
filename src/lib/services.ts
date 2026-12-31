@@ -150,36 +150,73 @@ export async function notifyMentions(params: {
   title: string;
   linkUrl: string;
   allowedUserIds?: string[];
+  groupMemberIds?: string[];
+  allowMentionAll?: boolean;
   skipPushUserIds?: string[];
 }) {
   const pseudos = extractMentions(params.text);
   if (!pseudos.length) return;
 
-  const mentionedUsers = await prisma.user.findMany({
-    where: {
-      pseudo: { in: pseudos },
-      status: "ACTIF",
-      id: params.allowedUserIds
-        ? { in: params.allowedUserIds.filter((uid) => uid !== params.authorId) }
-        : { not: params.authorId },
-      ...(params.allowedUserIds ? {} : { role: { not: "EXTERNE" } }),
-    },
-    select: { id: true },
-  });
+  const hasMentionAll =
+    params.allowMentionAll !== false && pseudos.includes("tous");
+  const individualPseudos = pseudos.filter((p) => p !== "tous");
+
+  const directIds = new Set<string>();
+  const allIds = new Set<string>();
+
+  if (individualPseudos.length > 0) {
+    const mentionedUsers = await prisma.user.findMany({
+      where: {
+        pseudo: { in: individualPseudos },
+        status: "ACTIF",
+        id: params.allowedUserIds
+          ? { in: params.allowedUserIds.filter((uid) => uid !== params.authorId) }
+          : { not: params.authorId },
+        ...(params.allowedUserIds ? {} : { role: { not: "EXTERNE" } }),
+      },
+      select: { id: true },
+    });
+    for (const u of mentionedUsers) {
+      directIds.add(u.id);
+      allIds.add(u.id);
+    }
+  }
+
+  if (hasMentionAll) {
+    const targetPool = params.groupMemberIds ?? params.allowedUserIds;
+    const groupUsers = await prisma.user.findMany({
+      where: {
+        status: "ACTIF",
+        id: targetPool
+          ? { in: targetPool.filter((uid) => uid !== params.authorId) }
+          : { not: params.authorId },
+        ...(targetPool ? {} : { role: { not: "EXTERNE" } }),
+      },
+      select: { id: true },
+    });
+    for (const u of groupUsers) {
+      allIds.add(u.id);
+    }
+  }
+
+  if (allIds.size === 0) return;
 
   const skipPushSet = new Set(params.skipPushUserIds || []);
 
   await Promise.all(
-    mentionedUsers.map((u) =>
-      createNotification({
-        userId: u.id,
+    Array.from(allIds).map((userId) => {
+      const isDirect = directIds.has(userId);
+      return createNotification({
+        userId,
         type: "MENTION",
         title: params.title,
-        content: `${params.authorName} vous a mentionné : "${params.text.slice(0, 120)}"`,
+        content: isDirect
+          ? `${params.authorName} vous a mentionné : "${params.text.slice(0, 120)}"`
+          : `${params.authorName} a mentionné @tous : "${params.text.slice(0, 120)}"`,
         linkUrl: params.linkUrl,
-        skipPush: skipPushSet.has(u.id),
-      })
-    )
+        skipPush: skipPushSet.has(userId),
+      });
+    })
   );
 }
 

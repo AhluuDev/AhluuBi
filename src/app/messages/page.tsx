@@ -375,6 +375,7 @@ function MessagesContent() {
                     : `#${activeChannel.name}`
                 }
                 channelDescription={activeChannel.description}
+                allowMentionAll={activeChannel.type !== "DM"}
                 highlightMessageId={
                   activeChannel.id === initialChannel ? targetMessageId : null
                 }

@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
     }
 
     let allowedMentionIds: string[] | undefined;
+    let groupMentionIds: string[] | undefined;
     let ideaTarget: { id: string; title: string; authorId: string; author: { pseudo: string } } | null = null;
     if (auth.user.role === "EXTERNE") {
       if (parsed.data.targetType !== "TASK") {
@@ -80,6 +81,21 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Projet clôturé ou accès refusé." }, { status: 403 });
       }
       allowedMentionIds = access.project?.members.map((m) => m.userId);
+      groupMentionIds = allowedMentionIds;
+    } else if (parsed.data.targetType === "TASK") {
+      const task = await prisma.task.findUnique({
+        where: { id: parsed.data.targetId },
+        select: {
+          project: {
+            select: { leadId: true, members: { select: { userId: true } } },
+          },
+        },
+      });
+      if (task?.project) {
+        groupMentionIds = Array.from(
+          new Set([task.project.leadId, ...task.project.members.map((m) => m.userId)])
+        );
+      }
     } else if (parsed.data.targetType === "IDEA") {
       ideaTarget = await prisma.idea.findUnique({
         where: { id: parsed.data.targetId },
@@ -108,6 +124,7 @@ export async function POST(req: NextRequest) {
       authorName: auth.user.fullName,
       title: "Mention dans un commentaire",
       allowedUserIds: allowedMentionIds,
+      groupMemberIds: groupMentionIds,
       linkUrl:
         parsed.data.targetType === "IDEA"
           ? "/ideas"
@@ -118,7 +135,10 @@ export async function POST(req: NextRequest) {
 
     if (ideaTarget && ideaTarget.authorId !== auth.user.id) {
       const mentioned = extractMentions(comment.content);
-      if (!mentioned.includes(ideaTarget.author.pseudo.toLowerCase())) {
+      if (
+        !mentioned.includes(ideaTarget.author.pseudo.toLowerCase()) &&
+        !mentioned.includes("tous")
+      ) {
         await createNotification({
           userId: ideaTarget.authorId,
           type: "COMMENT",

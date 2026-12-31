@@ -5,6 +5,7 @@ import { requireUser, type SafeUser } from "@/lib/auth";
 import { emitRealtime } from "@/lib/events";
 import { sendPushToUsers } from "@/lib/push";
 import { notifyMentions, safeErrorResponse } from "@/lib/services";
+import { extractMentions } from "@/lib/utils";
 
 async function canAccessChannel(user: SafeUser, channelId: string) {
   const ch = await prisma.channel.findUnique({
@@ -246,9 +247,15 @@ export async function POST(req: NextRequest) {
       ? `📎 ${firstAttachment.name}`
       : "Nouveau message";
 
+    const isGroupChannel = access.type !== "DM";
+    const mentionsAll =
+      hasContent && isGroupChannel && extractMentions(created.content).includes("tous");
+
     const pushTitle =
       access.type === "DM"
         ? auth.user.fullName
+        : mentionsAll
+        ? `${auth.user.fullName} (@tous) · #${access.name}`
         : `${auth.user.fullName} · #${access.name}`;
 
     if (pushRecipientIds.length > 0) {
@@ -261,17 +268,17 @@ export async function POST(req: NextRequest) {
     }
 
     if (hasContent) {
-      const allowedUserIds =
-        access.type === "PROJECT" && access.project
-          ? access.project.members.map((m) => m.userId)
-          : undefined;
+      const restrictedChannel =
+        access.type === "PROJECT" || access.type === "HACKATHON" || access.type === "DM";
       await notifyMentions({
         text: created.content,
         authorId: auth.user.id,
         authorName: auth.user.fullName,
-        title: `Mention dans #${access.name}`,
+        title: mentionsAll ? `@tous dans #${access.name}` : `Mention dans #${access.name}`,
         linkUrl,
-        allowedUserIds,
+        allowedUserIds: restrictedChannel ? pushRecipientIds : undefined,
+        groupMemberIds: isGroupChannel ? pushRecipientIds : undefined,
+        allowMentionAll: isGroupChannel,
         skipPushUserIds: pushRecipientIds,
       });
     }

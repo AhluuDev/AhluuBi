@@ -13,6 +13,7 @@ import {
   Play,
   Pause,
   Download,
+  Users,
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { Avatar } from "./Brand";
@@ -303,12 +304,14 @@ export function ChatPanel({
   channelTitle,
   channelDescription,
   highlightMessageId = null,
+  allowMentionAll = true,
   compact = false,
 }: {
   channelId: string;
   channelTitle: string;
   channelDescription?: string;
   highlightMessageId?: string | null;
+  allowMentionAll?: boolean;
   compact?: boolean;
 }) {
   const { user, toast } = useAuth();
@@ -369,9 +372,14 @@ export function ChatPanel({
   }, []);
 
   const filteredMentions = mentionRange
-    ? mentionPseudos.filter((p) =>
-        p.toLowerCase().includes(mentionRange.query.toLowerCase())
-      )
+    ? (() => {
+        const q = mentionRange.query.toLowerCase();
+        const showAllOption = allowMentionAll && "tous".includes(q);
+        const matchingPseudos = mentionPseudos.filter(
+          (p) => p.toLowerCase() !== "tous" && p.toLowerCase().includes(q)
+        );
+        return showAllOption ? ["tous", ...matchingPseudos] : matchingPseudos;
+      })()
     : [];
 
   function updateMentionState(value: string, cursorPos: number | null) {
@@ -792,9 +800,18 @@ export function ChatPanel({
     const parts = content.split(/(@[a-zA-Z0-9_.-]+)/g);
     return parts.map((part, idx) =>
       part.startsWith("@") ? (
-        <span key={idx} className="font-bold text-acc bg-dev-soft px-1 rounded">
-          {part}
-        </span>
+        part.toLowerCase() === "@tous" ? (
+          <span
+            key={idx}
+            className="font-extrabold text-ink bg-yel border border-ink px-1.5 py-0.2 rounded-md"
+          >
+            {part}
+          </span>
+        ) : (
+          <span key={idx} className="font-bold text-acc bg-dev-soft px-1 rounded">
+            {part}
+          </span>
+        )
       ) : (
         <React.Fragment key={idx}>{part}</React.Fragment>
       )
@@ -1169,24 +1186,35 @@ export function ChatPanel({
                 aria-label="Suggestions de mention"
                 className="absolute bottom-full left-0 right-0 mb-2 z-30 max-h-[220px] overflow-y-auto bg-white border-2 border-ink rounded-xl shadow-brut p-1"
               >
-                {filteredMentions.map((pseudo, idx) => (
-                  <button
-                    key={pseudo}
-                    type="button"
-                    role="option"
-                    aria-selected={idx === mentionIndex}
-                    onMouseEnter={() => setMentionIndex(idx)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      insertMention(pseudo);
-                    }}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-sm font-bold transition-colors ${
-                      idx === mentionIndex ? "bg-yel text-ink" : "text-ink hover:bg-tint"
-                    }`}
-                  >
-                    @{pseudo}
-                  </button>
-                ))}
+                {filteredMentions.map((pseudo, idx) => {
+                  const isAll = pseudo === "tous";
+                  return (
+                    <button
+                      key={pseudo}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === mentionIndex}
+                      onMouseEnter={() => setMentionIndex(idx)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        insertMention(pseudo);
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded-lg text-sm font-bold transition-colors flex items-center justify-between gap-2 ${
+                        idx === mentionIndex ? "bg-yel text-ink" : "text-ink hover:bg-tint"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        {isAll && <Users size={14} className="text-ink shrink-0" />}
+                        @{pseudo}
+                      </span>
+                      {isAll && (
+                        <span className="text-[11px] font-semibold text-mute">
+                          Tout le groupe
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
             <input
@@ -1222,7 +1250,13 @@ export function ChatPanel({
                 }
               }}
               onBlur={() => setMentionRange(null)}
-              placeholder={sendingVoice ? "Envoi du vocal..." : "Écrire (@pseudo)..."}
+              placeholder={
+                sendingVoice
+                  ? "Envoi du vocal..."
+                  : allowMentionAll
+                  ? "Écrire (@pseudo ou @tous)..."
+                  : "Écrire (@pseudo)..."
+              }
               disabled={sendingVoice}
               className="brut-field !px-3 sm:!px-3.5"
             />
