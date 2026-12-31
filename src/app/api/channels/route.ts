@@ -25,7 +25,9 @@ export async function GET() {
       team: { select: { id: true, slug: true, name: true } },
       project: { select: { id: true, name: true, category: true } },
       members: {
-        include: {
+        select: {
+          userId: true,
+          lastReadAt: true,
           user: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
         },
       },
@@ -40,6 +42,8 @@ export async function GET() {
     orderBy: [{ type: "asc" }, { name: "asc" }],
   });
 
+  const fallbackCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
   const formatted = channels.map((ch) => {
     let displayName = ch.name;
     let dmPartner = null;
@@ -50,6 +54,15 @@ export async function GET() {
         dmPartner = other;
       }
     }
+    const myMembership = ch.members.find((m) => m.userId === userId);
+    const lastReadAt = myMembership?.lastReadAt ?? fallbackCutoff;
+    const latestMsg = ch.messages[0] || null;
+    const hasUnread = Boolean(
+      latestMsg &&
+        latestMsg.authorId !== userId &&
+        latestMsg.createdAt.getTime() > lastReadAt.getTime()
+    );
+
     return {
       id: ch.id,
       slug: ch.slug,
@@ -62,12 +75,13 @@ export async function GET() {
       team: ch.team,
       project: ch.project,
       dmPartner,
-      lastMessage: ch.messages[0]
+      hasUnread,
+      lastMessage: latestMsg
         ? {
-            content: ch.messages[0].content,
-            createdAt: ch.messages[0].createdAt,
-            authorId: ch.messages[0].authorId,
-            author: ch.messages[0].author,
+            content: latestMsg.content,
+            createdAt: latestMsg.createdAt,
+            authorId: latestMsg.authorId,
+            author: latestMsg.author,
           }
         : null,
       messageCount: ch._count.messages,
@@ -114,7 +128,12 @@ export async function POST(req: NextRequest) {
             name: `${auth.user.fullName.split(" ")[0]} & ${target.fullName.split(" ")[0]}`,
             type: "DM",
             isPrivate: true,
-            members: { create: [{ userId: auth.user.id }, { userId: targetUserId }] },
+            members: {
+              create: [
+                { userId: auth.user.id, lastReadAt: new Date() },
+                { userId: targetUserId, lastReadAt: new Date(0) },
+              ],
+            },
           },
         });
       }
@@ -135,6 +154,63 @@ export async function POST(req: NextRequest) {
       },
     });
     return NextResponse.json({ channel }, { status: 201 });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
+
+// PATCH: mark a channel as read for the current user
+export async function PATCH(req: NextRequest) {
+  const auth = await requireUser({ allowExternal: true });
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await req.json();
+    const channelId = typeof body?.channelId === "string" ? body.channelId.trim() : "";
+    if (!channelId) {
+      return NextResponse.json({ error: "channelId requis." }, { status: 400 });
+    }
+
+    const ch = await prisma.channel.findUnique({
+      where: { id: channelId },
+      include: {
+        members: { select: { userId: true } },
+        project: { select: { status: true, members: { select: { userId: true } } } },
+      },
+    });
+    if (!ch) return NextResponse.json({ error: "Canal introuvable." }, { status: 404 });
+
+    let allowed = false;
+    if (auth.user.role === "EXTERNE") {
+      allowed =
+        ch.type === "PROJECT" &&
+        Boolean(ch.projectId) &&
+        ch.projectId === auth.user.guestProjectId &&
+        ch.project?.status !== "CLOTURE";
+    } else if (["GENERAL", "POLE", "TEAM"].includes(ch.type)) {
+      allowed = true;
+    } else if (
+      (ch.type === "PROJECT" || ch.type === "HACKATHON") &&
+      (auth.user.role === "ADMIN" || ch.project?.members.some((m) => m.userId === auth.user.id))
+    ) {
+      allowed = true;
+    } else if (ch.members.some((m) => m.userId === auth.user.id)) {
+      allowed = true;
+    }
+
+    if (!allowed) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
+    }
+
+    const now = new Date();
+    await prisma.channelMember.upsert({
+      where: { channelId_userId: { channelId, userId: auth.user.id } },
+      create: { channelId, userId: auth.user.id, lastReadAt: now },
+      update: { lastReadAt: now },
+    });
+
+    return NextResponse.json({ ok: true, lastReadAt: now.toISOString() });
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });

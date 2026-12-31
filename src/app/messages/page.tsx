@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Hash, Lock, Plus, MessageSquare } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -18,6 +18,7 @@ interface ChannelItem {
   description: string;
   type: string;
   isPrivate: boolean;
+  hasUnread?: boolean;
   dmPartner: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null } | null;
   lastMessage: {
     content: string;
@@ -27,35 +28,14 @@ interface ChannelItem {
   } | null;
 }
 
-const CHANNEL_POLL_MS = 20000;
-
-function channelSeenKey(userId: string) {
-  return `ahluu_channel_seen_${userId}`;
-}
-
-function readChannelSeen(userId: string): Record<string, string> | null {
-  try {
-    const raw = localStorage.getItem(channelSeenKey(userId));
-    return raw ? (JSON.parse(raw) as Record<string, string>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeChannelSeen(userId: string, map: Record<string, string>) {
-  try {
-    localStorage.setItem(channelSeenKey(userId), JSON.stringify(map));
-  } catch {
-    // storage unavailable (private mode) — dots simply stay in memory
-  }
-}
+const CHANNEL_POLL_MS = 10000;
 
 function UnreadDot() {
   return (
     <span
       aria-label="Nouveaux messages"
       title="Nouveaux messages"
-      className="ml-auto w-2.5 h-2.5 rounded-full bg-hi border border-ink flex-none animate-pulse"
+      className="ml-auto w-2.5 h-2.5 rounded-full bg-[#EF4444] ring-2 ring-[#FEE2E2] flex-none"
     />
   );
 }
@@ -73,10 +53,6 @@ function MessagesContent() {
     return (cachedChannels.find((c) => c.slug === "general") || cachedChannels[0]).id;
   });
   const [loading, setLoading] = useState(!cachedChannels);
-  const [channelSeen, setChannelSeen] = useState<Record<string, string>>({});
-  const [seenReady, setSeenReady] = useState(false);
-  const channelsRef = useRef<ChannelItem[]>(cachedChannels || []);
-  channelsRef.current = channels;
 
   const [dmModalOpen, setDmModalOpen] = useState(false);
   const [members, setMembers] = useState<{ id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl?: string | null }[]>([]);
@@ -84,40 +60,19 @@ function MessagesContent() {
   const [newChName, setNewChName] = useState("");
   const [newChDesc, setNewChDesc] = useState("");
 
-  useEffect(() => {
-    if (!user?.id) {
-      setChannelSeen({});
-      setSeenReady(false);
-      return;
-    }
-    const stored = readChannelSeen(user.id);
-    if (stored) {
-      setChannelSeen(stored);
-      setSeenReady(true);
-    } else {
-      const initial = { __baseline: new Date().toISOString() };
-      writeChannelSeen(user.id, initial);
-      setChannelSeen(initial);
-      setSeenReady(true);
-    }
-  }, [user?.id]);
-
-  const markChannelSeen = useCallback(
-    (chId: string, lastMsgIso?: string) => {
-      if (!user?.id || !chId) return;
-      const lastMs = lastMsgIso ? new Date(lastMsgIso).getTime() : 0;
-      const stamp = new Date(Math.max(Date.now(), lastMs) + 1).toISOString();
-      setChannelSeen((prev) => {
-        const prevMs = prev[chId] ? new Date(prev[chId]).getTime() : 0;
-        const nextMs = new Date(stamp).getTime();
-        if (prevMs >= nextMs) return prev;
-        const next = { ...prev, [chId]: stamp };
-        writeChannelSeen(user.id, next);
-        return next;
-      });
-    },
-    [user?.id]
-  );
+  const markChannelRead = useCallback((chId: string) => {
+    if (!chId) return;
+    setChannels((prev) => {
+      const next = prev.map((c) => (c.id === chId ? { ...c, hasUnread: false } : c));
+      setCached("channels", next);
+      return next;
+    });
+    fetch("/api/channels", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channelId: chId }),
+    }).catch(() => {});
+  }, []);
 
   const loadChannels = useCallback(async (preferredChannelId?: string) => {
     const res = await fetch("/api/channels", { cache: "no-store" });
@@ -168,31 +123,21 @@ function MessagesContent() {
   }, [user?.id, loadChannels]);
 
   useEffect(() => {
-    if (!seenReady || !activeId) return;
-    const active = channelsRef.current.find((c) => c.id === activeId);
-    markChannelSeen(activeId, active?.lastMessage?.createdAt);
-  }, [seenReady, activeId, channels, markChannelSeen]);
+    if (!activeId) return;
+    markChannelRead(activeId);
+  }, [activeId, markChannelRead]);
 
   const selectChannel = useCallback(
     (ch: ChannelItem) => {
       setActiveId(ch.id);
-      markChannelSeen(ch.id, ch.lastMessage?.createdAt);
+      markChannelRead(ch.id);
     },
-    [markChannelSeen]
+    [markChannelRead]
   );
 
   const hasUnread = useCallback(
-    (ch: ChannelItem): boolean => {
-      if (!seenReady || !user?.id || ch.id === activeId) return false;
-      const lastIso = ch.lastMessage?.createdAt;
-      if (!lastIso) return false;
-      if (ch.lastMessage?.authorId === user.id) return false;
-      const lastMs = new Date(lastIso).getTime();
-      const seenIso = channelSeen[ch.id] || channelSeen.__baseline;
-      if (!seenIso) return false;
-      return lastMs > new Date(seenIso).getTime();
-    },
-    [seenReady, user?.id, activeId, channelSeen]
+    (ch: ChannelItem): boolean => Boolean(ch.hasUnread && ch.id !== activeId),
+    [activeId]
   );
 
   async function openDmModal() {
@@ -288,7 +233,7 @@ function MessagesContent() {
                 <div className="flex items-center gap-1.5 px-2 mb-1">
                   <p className="text-[11px] font-bold uppercase text-mute">Canaux</p>
                   {publicUnread > 0 && (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-hi text-white leading-none">
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white leading-none">
                       {publicUnread}
                     </span>
                   )}
@@ -323,7 +268,7 @@ function MessagesContent() {
                       Projets & Hackathons
                     </p>
                     {projectUnread > 0 && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-hi text-white leading-none">
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white leading-none">
                         {projectUnread}
                       </span>
                     )}
@@ -357,7 +302,7 @@ function MessagesContent() {
                   <div className="flex items-center gap-1.5">
                     <p className="text-[11px] font-bold uppercase text-mute">Messages privés</p>
                     {dmUnread > 0 && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-hi text-white leading-none">
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white leading-none">
                         {dmUnread}
                       </span>
                     )}

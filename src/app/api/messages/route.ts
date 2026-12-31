@@ -51,6 +51,17 @@ export async function GET(req: NextRequest) {
   if (access === null) return NextResponse.json({ error: "Canal introuvable." }, { status: 404 });
   if (access === false) return NextResponse.json({ error: "Accès refusé à ce canal." }, { status: 403 });
 
+  if (!q) {
+    const now = new Date();
+    await prisma.channelMember
+      .upsert({
+        where: { channelId_userId: { channelId, userId: auth.user.id } },
+        create: { channelId, userId: auth.user.id, lastReadAt: now },
+        update: { lastReadAt: now },
+      })
+      .catch(() => {});
+  }
+
   const messages = await prisma.message.findMany({
     where: {
       channelId,
@@ -158,6 +169,14 @@ export async function POST(req: NextRequest) {
       ...created,
       attachments: parsed.data.attachments || [],
     };
+
+    await prisma.channelMember
+      .upsert({
+        where: { channelId_userId: { channelId: created.channelId, userId: auth.user.id } },
+        create: { channelId: created.channelId, userId: auth.user.id, lastReadAt: created.createdAt },
+        update: { lastReadAt: created.createdAt },
+      })
+      .catch(() => {});
 
     emitRealtime({
       type: "message:new",
