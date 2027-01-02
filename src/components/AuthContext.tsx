@@ -22,6 +22,7 @@ export interface ClientUser {
   isCommunityManager: boolean;
   isClientManager: boolean;
   guestProjectId?: string | null;
+  guestHackathonId?: string | null;
   poleId: string | null;
   pole: { id: string; slug: string; name: string; color: string; softBg: string } | null;
   poles: { id: string; slug: string; name: string; color: string; softBg: string }[];
@@ -217,10 +218,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!loading && !user && !isPublic) {
       router.replace("/login");
     }
-    if (!loading && user?.role === "EXTERNE" && user.guestProjectId) {
-      const targetPath = `/projects/${user.guestProjectId}`;
+    if (!loading && user?.role === "EXTERNE") {
+      const targetPath = user.guestHackathonId
+        ? `/hackathons/${user.guestHackathonId}`
+        : user.guestProjectId
+        ? `/projects/${user.guestProjectId}`
+        : null;
       const isAuthFree = AUTH_FREE_PATHS.some((p) => pathname?.startsWith(p));
-      if (!isAuthFree && pathname !== targetPath) {
+      if (targetPath && !isAuthFree && pathname !== targetPath) {
         router.replace(targetPath);
       }
     }

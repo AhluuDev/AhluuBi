@@ -74,6 +74,41 @@ export async function GET(req: NextRequest) {
     if (!invite || invite.acceptedAt || invite.expiresAt < new Date()) {
       return NextResponse.json({ error: "Invitation invalide ou expirée." }, { status: 404 });
     }
+    if (invite.role === "EXTERNE" && invite.hackathonId && invite.hackathonTeamId) {
+      const [hackathon, team] = await Promise.all([
+        prisma.hackathon.findUnique({
+          where: { id: invite.hackathonId },
+          select: { id: true, name: true, theme: true, status: true },
+        }),
+        prisma.hackathonTeam.findUnique({
+          where: { id: invite.hackathonTeamId },
+          select: { id: true, name: true, hackathonId: true },
+        }),
+      ]);
+      if (!hackathon || hackathon.status === "TERMINE" || !team || team.hackathonId !== hackathon.id) {
+        return NextResponse.json(
+          { error: "Ce hackathon est terminé ou introuvable : l'invitation n'est plus active." },
+          { status: 403 }
+        );
+      }
+      return NextResponse.json({
+        invitation: {
+          email: invite.email,
+          fullName: invite.fullName,
+          role: invite.role,
+          project: null,
+          hackathon: { id: hackathon.id, name: hackathon.name, theme: hackathon.theme },
+          hackathonTeam: { id: team.id, name: team.name },
+          hackathonRole: invite.hackathonRole || "Invité externe",
+          pole: null,
+          poles: [],
+          teams: [],
+          isCommunityManager: false,
+          isClientManager: false,
+          suggestedPseudo: slugify(invite.fullName.split(" ")[0] || "invite"),
+        },
+      });
+    }
     if (invite.role === "EXTERNE" && invite.projectId) {
       const project = await prisma.project.findUnique({
         where: { id: invite.projectId },
@@ -418,6 +453,111 @@ export async function PUT(req: NextRequest) {
     });
     if (!invite || invite.acceptedAt || invite.expiresAt < new Date()) {
       return NextResponse.json({ error: "Invitation invalide ou expirée." }, { status: 400 });
+    }
+
+    if (invite.role === "EXTERNE" && invite.hackathonId && invite.hackathonTeamId) {
+      const [targetHackathon, targetTeam] = await Promise.all([
+        prisma.hackathon.findUnique({
+          where: { id: invite.hackathonId },
+          select: { id: true, status: true, maxTeamSize: true },
+        }),
+        prisma.hackathonTeam.findUnique({
+          where: { id: invite.hackathonTeamId },
+          include: { members: { where: { status: "ACCEPTE" }, select: { id: true } } },
+        }),
+      ]);
+      if (
+        !targetHackathon ||
+        targetHackathon.status === "TERMINE" ||
+        !targetTeam ||
+        targetTeam.hackathonId !== targetHackathon.id
+      ) {
+        return NextResponse.json(
+          { error: "Ce hackathon est terminé ou introuvable : vous ne pouvez plus accepter cette invitation." },
+          { status: 403 }
+        );
+      }
+      if (targetTeam.members.length >= targetHackathon.maxTeamSize) {
+        return NextResponse.json(
+          { error: "Cette équipe de hackathon est déjà complète." },
+          { status: 400 }
+        );
+      }
+
+      const existingEmail = await prisma.user.findUnique({ where: { email: invite.email } });
+      if (existingEmail) {
+        return NextResponse.json({ error: "Un compte existe déjà pour cet email." }, { status: 409 });
+      }
+
+      const pseudo = parsed.data.pseudo.trim().toLowerCase();
+      const existingPseudo = await prisma.user.findUnique({ where: { pseudo } });
+      if (existingPseudo) {
+        return NextResponse.json({ error: "Ce pseudo est déjà utilisé." }, { status: 409 });
+      }
+
+      const passwordHash = await hashPassword(parsed.data.password);
+      const avatarColor = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+
+      const newUser = await prisma.$transaction(async (tx) => {
+        const user = await tx.user.create({
+          data: {
+            email: invite.email,
+            passwordHash,
+            fullName: invite.fullName,
+            pseudo,
+            bio: parsed.data.bio || "",
+            skills: JSON.stringify(parsed.data.skills || []),
+            githubUrl: parsed.data.githubUrl || null,
+            avatarColor,
+            role: "EXTERNE",
+            status: "ACTIF",
+            guestProjectId: null,
+            guestHackathonId: targetHackathon.id,
+            poleId: null,
+            isCommunityManager: false,
+            isClientManager: false,
+          },
+          include: USER_RELATIONS_INCLUDE,
+        });
+
+        await tx.hackathonMember.upsert({
+          where: { hackathonId_userId: { hackathonId: targetHackathon.id, userId: user.id } },
+          create: {
+            hackathonId: targetHackathon.id,
+            teamId: targetTeam.id,
+            userId: user.id,
+            eventRole: invite.hackathonRole || "Invité externe",
+            status: "ACCEPTE",
+          },
+          update: {
+            teamId: targetTeam.id,
+            eventRole: invite.hackathonRole || "Invité externe",
+            status: "ACCEPTE",
+          },
+        });
+
+        const ch = await tx.channel.findUnique({ where: { hackathonTeamId: targetTeam.id } });
+        if (ch) {
+          await tx.channelMember.upsert({
+            where: { channelId_userId: { channelId: ch.id, userId: user.id } },
+            create: { channelId: ch.id, userId: user.id },
+            update: {},
+          });
+        }
+
+        await tx.invitation.update({
+          where: { id: invite.id },
+          data: { acceptedAt: new Date() },
+        });
+
+        return user;
+      });
+
+      await createSession(newUser.id, req.headers.get("user-agent"));
+      return NextResponse.json(
+        { user: serializeUser(newUser), redirectTo: `/hackathons/${targetHackathon.id}` },
+        { status: 201 }
+      );
     }
 
     if (invite.role === "EXTERNE") {

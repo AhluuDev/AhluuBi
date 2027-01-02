@@ -168,7 +168,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <h1 className="text-xl font-bold">Accès clôturé</h1>
           <p className="text-sm text-mute">
-            {guestProjectName
+            {user.guestHackathonId
+              ? guestProjectName
+                ? `Le hackathon « ${guestProjectName} » est terminé. Votre accès invité externe est désormais fermé.`
+                : "Le hackathon associé à votre invitation est terminé ou introuvable. Votre accès externe est fermé."
+              : guestProjectName
               ? `Le projet « ${guestProjectName} » est clôturé. Votre accès collaborateur externe est désormais fermé.`
               : "Le projet associé à votre invitation est clôturé ou introuvable. Votre accès externe est fermé."}
           </p>
@@ -187,7 +191,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isAdmin = !isExternal && user.role === "ADMIN";
 
   const mainNav = isExternal
-    ? user.guestProjectId
+    ? user.guestHackathonId
+      ? [{ href: `/hackathons/${user.guestHackathonId}`, label: "Hackathon", icon: Trophy, exact: true }]
+      : user.guestProjectId
       ? [{ href: `/projects/${user.guestProjectId}`, label: "Projet", icon: Folder, exact: true }]
       : []
     : [

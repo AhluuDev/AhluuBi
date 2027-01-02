@@ -9,6 +9,19 @@ export async function GET() {
   }
 
   if (user.role === "EXTERNE") {
+    if (user.guestHackathonId) {
+      const hackathon = await prisma.hackathon.findUnique({
+        where: { id: user.guestHackathonId },
+        select: { name: true, status: true },
+      });
+      const guestProjectClosed = !hackathon || hackathon.status === "TERMINE";
+      return NextResponse.json({
+        user,
+        unreadNotifications: 0,
+        guestProjectClosed,
+        guestProjectName: hackathon?.name || null,
+      });
+    }
     const project = user.guestProjectId
       ? await prisma.project.findUnique({
           where: { id: user.guestProjectId },

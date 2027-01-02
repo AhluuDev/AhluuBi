@@ -33,7 +33,9 @@ export async function GET(req: NextRequest) {
         },
         hackathonTeam: {
           select: {
+            hackathonId: true,
             captainId: true,
+            hackathon: { select: { status: true } },
             members: {
               where: { userId: user.id, status: "ACCEPTE" },
               select: { userId: true },
@@ -46,11 +48,17 @@ export async function GET(req: NextRequest) {
       return new Response("Not Found", { status: 404 });
     }
     if (user.role === "EXTERNE") {
-      const allowed =
+      const allowedProject =
         channel.type === "PROJECT" &&
         channel.project?.id === user.guestProjectId &&
         channel.project?.status !== "CLOTURE";
-      if (!allowed) {
+      const allowedHackathon =
+        channel.type === "HACKATHON" &&
+        Boolean(channel.hackathonTeam) &&
+        channel.hackathonTeam?.hackathonId === user.guestHackathonId &&
+        channel.hackathonTeam?.hackathon.status !== "TERMINE" &&
+        (channel.members.length > 0 || (channel.hackathonTeam?.members.length || 0) > 0);
+      if (!allowedProject && !allowedHackathon) {
         return new Response("Forbidden", { status: 403 });
       }
     } else {

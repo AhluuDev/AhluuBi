@@ -2,15 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser, resolveUserPoles } from "@/lib/auth";
 import { createNotification, safeErrorResponse } from "@/lib/services";
-import { slugify, truncateProjectDescription } from "@/lib/utils";
+import { isValidSafeUrl, slugify, truncateProjectDescription } from "@/lib/utils";
+
+function normalizeOfficialUrl(raw: string | null | undefined): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
 
 export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
   const { id } = await context.params;
+  const isExternal = auth.user.role === "EXTERNE";
+
+  if (isExternal && auth.user.guestHackathonId !== id) {
+    return NextResponse.json({ error: "Accès refusé à ce hackathon." }, { status: 403 });
+  }
 
   const hackathon = await prisma.hackathon.findUnique({
     where: { id },
@@ -18,7 +30,7 @@ export async function GET(
       createdBy: { select: { id: true, fullName: true } },
       teams: {
         include: {
-          captain: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+          captain: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
           members: {
             include: {
               user: {
@@ -27,6 +39,8 @@ export async function GET(
                   fullName: true,
                   pseudo: true,
                   avatarColor: true,
+                  avatarUrl: true,
+                  role: true,
                   skills: true,
                   pole: { select: { name: true, slug: true } },
                 },
@@ -49,36 +63,53 @@ export async function GET(
 
   if (!hackathon) return NextResponse.json({ error: "Hackathon introuvable." }, { status: 404 });
 
-  // Active members NOT in any accepted/pending team for this hackathon (CDC FH5)
+  if (isExternal && hackathon.status === "TERMINE") {
+    return NextResponse.json(
+      { error: "Ce hackathon est terminé : votre accès externe est clôturé." },
+      { status: 403 }
+    );
+  }
+
+  const visibleTeams = isExternal
+    ? hackathon.teams.filter((t) =>
+        t.members.some((m) => m.userId === auth.user.id && m.status === "ACCEPTE")
+      )
+    : hackathon.teams;
+
+  // Active internal members NOT in any accepted team for this hackathon (CDC FH5)
   const assignedUserIds = hackathon.teams.flatMap((t) =>
     t.members.filter((m) => m.status === "ACCEPTE").map((m) => m.userId)
   );
-  const freeMembers = await prisma.user.findMany({
-    where: {
-      status: "ACTIF",
-      id: { notIn: assignedUserIds },
-      NOT: {
-        role: "ADMIN",
-        poleId: null,
-        poles: { none: {} },
-        teams: { none: {} },
-      },
-    },
-    select: {
-      id: true,
-      fullName: true,
-      pseudo: true,
-      avatarColor: true,
-      skills: true,
-      pole: { select: { id: true, name: true, slug: true } },
-      poles: {
-        include: {
-          pole: { select: { id: true, name: true, slug: true } },
+  const freeMembers = isExternal
+    ? []
+    : await prisma.user.findMany({
+        where: {
+          status: "ACTIF",
+          role: { not: "EXTERNE" },
+          id: { notIn: assignedUserIds },
+          NOT: {
+            role: "ADMIN",
+            poleId: null,
+            poles: { none: {} },
+            teams: { none: {} },
+          },
         },
-        orderBy: { joinedAt: "asc" },
-      },
-    },
-  });
+        select: {
+          id: true,
+          fullName: true,
+          pseudo: true,
+          avatarColor: true,
+          avatarUrl: true,
+          skills: true,
+          pole: { select: { id: true, name: true, slug: true } },
+          poles: {
+            include: {
+              pole: { select: { id: true, name: true, slug: true } },
+            },
+            orderBy: { joinedAt: "asc" },
+          },
+        },
+      });
 
   return NextResponse.json({
     hackathon: {
@@ -90,7 +121,7 @@ export async function GET(
           return [];
         }
       })(),
-      teams: hackathon.teams.map((t) => ({
+      teams: visibleTeams.map((t) => ({
         ...t,
         neededSkills: (() => {
           try {
@@ -106,19 +137,21 @@ export async function GET(
             return [];
           }
         })(),
-        members: t.members.map((m) => ({
-          ...m,
-          user: {
-            ...m.user,
-            skills: (() => {
-              try {
-                return JSON.parse(m.user.skills || "[]");
-              } catch {
-                return [];
-              }
-            })(),
-          },
-        })),
+        members: t.members
+          .filter((m) => !isExternal || m.status === "ACCEPTE")
+          .map((m) => ({
+            ...m,
+            user: {
+              ...m.user,
+              skills: (() => {
+                try {
+                  return JSON.parse(m.user.skills || "[]");
+                } catch {
+                  return [];
+                }
+              })(),
+            },
+          })),
       })),
     },
     freeMembers: freeMembers.map((u) => {
@@ -144,9 +177,10 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireUser();
+  const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
   const { id } = await context.params;
+  const isExternal = auth.user.role === "EXTERNE";
 
   try {
     const body = await req.json();
@@ -154,6 +188,18 @@ export async function POST(
 
     const hackathon = await prisma.hackathon.findUnique({ where: { id } });
     if (!hackathon) return NextResponse.json({ error: "Hackathon introuvable." }, { status: 404 });
+
+    if (isExternal) {
+      if (auth.user.guestHackathonId !== id || hackathon.status === "TERMINE") {
+        return NextResponse.json({ error: "Accès refusé à ce hackathon." }, { status: 403 });
+      }
+      if (action !== "updateTeam") {
+        return NextResponse.json(
+          { error: "Action réservée aux membres internes du collectif." },
+          { status: 403 }
+        );
+      }
+    }
 
     if (action === "createTeam") {
       const existing = await prisma.hackathonMember.findUnique({
@@ -396,6 +442,66 @@ export async function POST(
     }
 
     return NextResponse.json({ error: "Action inconnue." }, { status: 400 });
+  } catch (err) {
+    const e = safeErrorResponse(err);
+    return NextResponse.json({ error: e.error }, { status: e.status });
+  }
+}
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireUser();
+  if ("error" in auth) return auth.error;
+  const { id } = await context.params;
+
+  try {
+    const hackathon = await prisma.hackathon.findUnique({ where: { id } });
+    if (!hackathon) {
+      return NextResponse.json({ error: "Hackathon introuvable." }, { status: 404 });
+    }
+    const canManage =
+      auth.user.role === "ADMIN" ||
+      auth.user.role === "COORDINATEUR" ||
+      hackathon.createdById === auth.user.id;
+    if (!canManage) {
+      return NextResponse.json(
+        { error: "Réservé au créateur, aux coordinateurs ou à l'administrateur." },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json();
+    const data: Record<string, unknown> = {};
+
+    if (body.officialUrl !== undefined) {
+      const normalized = normalizeOfficialUrl(body.officialUrl);
+      if (normalized && !isValidSafeUrl(normalized)) {
+        return NextResponse.json(
+          { error: "Le lien du site du hackathon doit être une URL valide (http:// ou https://)." },
+          { status: 400 }
+        );
+      }
+      data.officialUrl = normalized;
+    }
+
+    if (body.status !== undefined) {
+      if (!["OUVERT", "EN_COURS", "TERMINE"].includes(body.status)) {
+        return NextResponse.json({ error: "Statut invalide." }, { status: 400 });
+      }
+      data.status = body.status;
+    }
+
+    if (Object.keys(data).length === 0) {
+      return NextResponse.json({ error: "Aucune modification fournie." }, { status: 400 });
+    }
+
+    const updated = await prisma.hackathon.update({
+      where: { id },
+      data,
+    });
+    return NextResponse.json({ hackathon: updated });
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });

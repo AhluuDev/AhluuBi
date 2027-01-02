@@ -4,6 +4,14 @@ import { prisma } from "@/lib/prisma";
 import { requireCoordinatorOrAdmin, requireUser } from "@/lib/auth";
 import { createNotification, getPrimaryAdminEmail, safeErrorResponse } from "@/lib/services";
 import { resolveAppUrl, sendNotificationEmail } from "@/lib/mailer";
+import { isValidSafeUrl } from "@/lib/utils";
+
+function normalizeOfficialUrl(raw: string | null | undefined): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
 
 export async function GET() {
   const auth = await requireUser();
@@ -73,13 +81,21 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
     }
+    const officialUrl = normalizeOfficialUrl(parsed.data.officialUrl);
+    if (officialUrl && !isValidSafeUrl(officialUrl)) {
+      return NextResponse.json(
+        { error: "Le lien du site du hackathon doit être une URL valide (http:// ou https://)." },
+        { status: 400 }
+      );
+    }
+
     const hackathon = await prisma.hackathon.create({
       data: {
         name: parsed.data.name.trim(),
         theme: parsed.data.theme.trim(),
         description: parsed.data.description?.trim() || "",
         rules: parsed.data.rules?.trim() || "",
-        officialUrl: parsed.data.officialUrl || null,
+        officialUrl,
         startDate: new Date(parsed.data.startDate),
         endDate: new Date(parsed.data.endDate),
         registrationDeadline: new Date(parsed.data.registrationDeadline),
@@ -90,7 +106,7 @@ export async function POST(req: NextRequest) {
     });
 
     const recipients = await prisma.user.findMany({
-      where: { status: "ACTIF", id: { not: auth.user.id } },
+      where: { status: "ACTIF", role: { not: "EXTERNE" }, id: { not: auth.user.id } },
       select: { id: true, email: true },
     });
     const startLabel = hackathon.startDate.toLocaleDateString("fr-FR", {

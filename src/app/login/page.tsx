@@ -18,8 +18,8 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
     const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail.endsWith("@gmail.com")) {
-      setError("Seules les adresses @gmail.com sont autorisées.");
+    if (!normalizedEmail.includes("@")) {
+      setError("Adresse email invalide.");
       return;
     }
 
@@ -37,7 +37,13 @@ export default function LoginPage() {
       }
       await refreshUser();
       toast(`Bienvenue, ${data.user.fullName.split(" ")[0]} !`);
-      router.replace("/");
+      const nextRoute =
+        data.user.role === "EXTERNE" && data.user.guestHackathonId
+          ? `/hackathons/${data.user.guestHackathonId}`
+          : data.user.role === "EXTERNE" && data.user.guestProjectId
+          ? `/projects/${data.user.guestProjectId}`
+          : "/";
+      router.replace(nextRoute);
       router.refresh();
     } catch {
       setError("Erreur réseau. Réessayez.");

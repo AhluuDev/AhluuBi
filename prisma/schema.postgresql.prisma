@@ -63,6 +63,7 @@ model User {
   isCommunityManager Boolean   @default(false)
   isClientManager    Boolean   @default(false)
   guestProjectId     String?
+  guestHackathonId   String?
   poleId             String?
   pole               Pole?     @relation(fields: [poleId], references: [id], onDelete: SetNull)
   lastSeenAt         DateTime?
@@ -149,6 +150,9 @@ model Invitation {
   isClientManager    Boolean   @default(false)
   projectId          String?
   projectProfile     String?
+  hackathonId        String?
+  hackathonTeamId    String?
+  hackathonRole      String?
   invitedById        String
   invitedBy          User      @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: Cascade)
   expiresAt          DateTime

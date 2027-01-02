@@ -33,6 +33,7 @@ export interface SafeUser {
   isCommunityManager: boolean;
   isClientManager: boolean;
   guestProjectId: string | null;
+  guestHackathonId: string | null;
   poleId: string | null;
   pole: PoleSummary | null;
   poles: PoleSummary[];
@@ -50,6 +51,10 @@ export async function ensureGuestSchema(): Promise<void> {
       ADD COLUMN IF NOT EXISTS "guestProjectId" TEXT
     `);
     await prisma.$executeRawUnsafe(`
+      ALTER TABLE "User"
+      ADD COLUMN IF NOT EXISTS "guestHackathonId" TEXT
+    `);
+    await prisma.$executeRawUnsafe(`
       ALTER TABLE "Invitation"
       ADD COLUMN IF NOT EXISTS "projectId" TEXT
     `);
@@ -57,12 +62,27 @@ export async function ensureGuestSchema(): Promise<void> {
       ALTER TABLE "Invitation"
       ADD COLUMN IF NOT EXISTS "projectProfile" TEXT
     `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "Invitation"
+      ADD COLUMN IF NOT EXISTS "hackathonId" TEXT
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "Invitation"
+      ADD COLUMN IF NOT EXISTS "hackathonTeamId" TEXT
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "Invitation"
+      ADD COLUMN IF NOT EXISTS "hackathonRole" TEXT
+    `);
   } else {
     const userCols = (await prisma.$queryRawUnsafe(`PRAGMA table_info("User")`)) as {
       name: string;
     }[];
     if (!userCols.some((c) => c.name === "guestProjectId")) {
       await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "guestProjectId" TEXT`);
+    }
+    if (!userCols.some((c) => c.name === "guestHackathonId")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "guestHackathonId" TEXT`);
     }
     const invCols = (await prisma.$queryRawUnsafe(`PRAGMA table_info("Invitation")`)) as {
       name: string;
@@ -72,6 +92,15 @@ export async function ensureGuestSchema(): Promise<void> {
     }
     if (!invCols.some((c) => c.name === "projectProfile")) {
       await prisma.$executeRawUnsafe(`ALTER TABLE "Invitation" ADD COLUMN "projectProfile" TEXT`);
+    }
+    if (!invCols.some((c) => c.name === "hackathonId")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Invitation" ADD COLUMN "hackathonId" TEXT`);
+    }
+    if (!invCols.some((c) => c.name === "hackathonTeamId")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Invitation" ADD COLUMN "hackathonTeamId" TEXT`);
+    }
+    if (!invCols.some((c) => c.name === "hackathonRole")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Invitation" ADD COLUMN "hackathonRole" TEXT`);
     }
   }
   guestSchemaReady = true;
@@ -147,6 +176,7 @@ export function serializeUser(user: {
   isCommunityManager: boolean;
   isClientManager: boolean;
   guestProjectId?: string | null;
+  guestHackathonId?: string | null;
   poleId: string | null;
   pole: PoleSummary | null;
   poles?: { pole: PoleSummary }[];
@@ -176,6 +206,7 @@ export function serializeUser(user: {
     isCommunityManager: user.isCommunityManager,
     isClientManager: user.isClientManager,
     guestProjectId: user.guestProjectId ?? null,
+    guestHackathonId: user.guestHackathonId ?? null,
     poleId: resolvedPoles[0]?.id ?? user.poleId,
     pole: resolvedPoles[0] ?? user.pole,
     poles: resolvedPoles,

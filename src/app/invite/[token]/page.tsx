@@ -11,6 +11,9 @@ interface InviteInfo {
   fullName: string;
   role: string;
   project?: { id: string; name: string; category: string } | null;
+  hackathon?: { id: string; name: string; theme: string } | null;
+  hackathonTeam?: { id: string; name: string } | null;
+  hackathonRole?: string | null;
   pole?: { name: string; color: string; softBg: string } | null;
   poles?: { id: string; name: string; color: string; softBg: string }[];
   teams: { id: string; name: string }[];
@@ -70,7 +73,9 @@ export default function AcceptInvitePage() {
       }
       await refreshUser();
       toast(
-        data.redirectTo
+        data.redirectTo?.startsWith("/hackathons/")
+          ? "Bienvenue ! Vous avez désormais accès à ce hackathon."
+          : data.redirectTo
           ? "Bienvenue ! Vous avez désormais accès à ce projet."
           : "Bienvenue dans Ahluu Bi !"
       );
@@ -110,7 +115,17 @@ export default function AcceptInvitePage() {
               <p className="text-xs mt-1">
                 Email : <b>{invite.email}</b> · Rôle : <b>{ROLE_LABELS[invite.role] || invite.role}</b>
               </p>
-              {invite.role === "EXTERNE" && invite.project ? (
+              {invite.role === "EXTERNE" && invite.hackathon ? (
+                <p className="text-xs mt-0.5">
+                  Hackathon : <b>{invite.hackathon.name}</b>
+                  {invite.hackathonTeam ? (
+                    <>
+                      {" "}· Équipe : <b>{invite.hackathonTeam.name}</b>
+                    </>
+                  ) : null}{" "}
+                  — accès limité uniquement à ce hackathon jusqu’à sa clôture.
+                </p>
+              ) : invite.role === "EXTERNE" && invite.project ? (
                 <p className="text-xs mt-0.5">
                   Projet : <b>{invite.project.name}</b> — accès limité uniquement à ce projet jusqu’à sa clôture.
                 </p>

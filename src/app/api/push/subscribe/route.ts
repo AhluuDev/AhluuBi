@@ -84,9 +84,12 @@ export async function POST(req: NextRequest) {
       await sendPushToUsers([auth.user.id], {
         title: "Ahluu Bi · Notifications activées",
         body: "Vous recevrez maintenant une alerte dès qu’un nouveau message arrive.",
-        url: auth.user.role === "EXTERNE" && auth.user.guestProjectId
-          ? `/projects/${auth.user.guestProjectId}`
-          : "/messages",
+        url:
+          auth.user.role === "EXTERNE" && auth.user.guestHackathonId
+            ? `/hackathons/${auth.user.guestHackathonId}`
+            : auth.user.role === "EXTERNE" && auth.user.guestProjectId
+            ? `/projects/${auth.user.guestProjectId}`
+            : "/messages",
         tag: "ahluu-welcome",
       });
     }

@@ -8,6 +8,8 @@ export interface SendInvitationEmailParams {
   poleName?: string | null;
   teamNames?: string[];
   projectName?: string | null;
+  hackathonName?: string | null;
+  hackathonTeamName?: string | null;
   invitedByName: string;
   expiresAt: Date;
 }
@@ -97,13 +99,33 @@ export async function sendInvitationEmail(
     year: "numeric",
   });
 
-  const isProjectGuest = Boolean(params.projectName);
+  const isHackathonGuest = Boolean(params.hackathonName);
+  const isProjectGuest = !isHackathonGuest && Boolean(params.projectName);
   const safeProjectName = params.projectName ? escapeHtml(params.projectName) : "";
-  const subject = isProjectGuest
+  const safeHackathonName = params.hackathonName ? escapeHtml(params.hackathonName) : "";
+  const safeHackathonTeam = params.hackathonTeamName ? escapeHtml(params.hackathonTeamName) : "";
+  const subject = isHackathonGuest
+    ? `Invitation au hackathon « ${params.hackathonName} » (Ahluu Bi)`
+    : isProjectGuest
     ? `Invitation à collaborer sur le projet « ${params.projectName} » (Ahluu Bi)`
     : `Invitation à rejoindre Ahluu Bi (AhluDev)`;
 
-  const text = isProjectGuest
+  const text = isHackathonGuest
+    ? [
+        `Bonjour ${params.fullName},`,
+        ``,
+        `${params.invitedByName} vous invite à rejoindre l'équipe « ${params.hackathonTeamName || "Hackathon"} » pour le hackathon « ${params.hackathonName} » sur Ahluu Bi (AhluDev).`,
+        ``,
+        `Votre accès sera limité exclusivement à ce hackathon et sera fermé automatiquement dès sa clôture.`,
+        ``,
+        `Pour activer votre accès (lien unique valable jusqu'au ${expiresLabel}) :`,
+        params.inviteUrl,
+        ``,
+        `Si vous n'attendiez pas cette invitation, vous pouvez ignorer cet email.`,
+        ``,
+        `— L'équipe AhluDev`,
+      ].join("\n")
+    : isProjectGuest
     ? [
         `Bonjour ${params.fullName},`,
         ``,
@@ -147,24 +169,43 @@ export async function sendInvitationEmail(
       <tr>
         <td style="background:#FFFFFF;border:3px solid #14120F;border-radius:20px;box-shadow:6px 6px 0 #14120F;padding:32px;">
           <div style="margin-bottom:20px;">
-            <span style="display:inline-block;background:${isProjectGuest ? "#EBD9FF" : "#FFC93C"};border:2px solid #14120F;border-radius:999px;padding:6px 14px;font-weight:700;font-size:12px;">
-              ${isProjectGuest ? "AhluDev · Collaboration projet" : "AhluDev · Invitation privée"}
+            <span style="display:inline-block;background:${isHackathonGuest ? "#FFC93C" : isProjectGuest ? "#EBD9FF" : "#FFC93C"};border:2px solid #14120F;border-radius:999px;padding:6px 14px;font-weight:700;font-size:12px;">
+              ${
+                isHackathonGuest
+                  ? "AhluDev · Invitation Hackathon"
+                  : isProjectGuest
+                  ? "AhluDev · Collaboration projet"
+                  : "AhluDev · Invitation privée"
+              }
             </span>
           </div>
           <h1 style="margin:0 0 12px;font-size:26px;line-height:1.15;font-weight:800;color:#14120F;">
-            ${isProjectGuest ? `Collaboration : ${safeProjectName}` : `Bienvenue dans Ahluu Bi<span style="color:#FF6B1A;">.</span>`}
+            ${
+              isHackathonGuest
+                ? `Hackathon : ${safeHackathonName}`
+                : isProjectGuest
+                ? `Collaboration : ${safeProjectName}`
+                : `Bienvenue dans Ahluu Bi<span style="color:#FF6B1A;">.</span>`
+            }
           </h1>
           <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#14120F;">
             Bonjour <strong>${safeName}</strong>,<br />
             ${
-              isProjectGuest
+              isHackathonGuest
+                ? `<strong>${safeInvitedBy}</strong> vous invite à rejoindre l’équipe <strong>« ${safeHackathonTeam || "Hackathon"} »</strong> pour le hackathon <strong>« ${safeHackathonName} »</strong>.`
+                : isProjectGuest
                 ? `<strong>${safeInvitedBy}</strong> vous invite à collaborer sur le projet <strong>« ${safeProjectName} »</strong>.`
                 : `<strong>${safeInvitedBy}</strong> vous invite à activer votre compte sur la plateforme collaborative interne d’AhluDev.`
             }
           </p>
           <div style="background:#FFF8F0;border:2px solid #14120F;border-radius:14px;padding:16px;margin:20px 0;font-size:14px;line-height:1.6;">
             ${
-              isProjectGuest
+              isHackathonGuest
+                ? `<div><strong>Hackathon :</strong> ${safeHackathonName}</div>
+                   ${safeHackathonTeam ? `<div><strong>Équipe :</strong> ${safeHackathonTeam}</div>` : ""}
+                   <div><strong>Accès :</strong> Invité externe (uniquement ce hackathon, jusqu’à sa clôture)</div>
+                   <div><strong>Validité du lien :</strong> jusqu’au ${escapeHtml(expiresLabel)}</div>`
+                : isProjectGuest
                 ? `<div><strong>Projet :</strong> ${safeProjectName}</div>
                    <div><strong>Accès :</strong> Invité externe (uniquement ce projet, jusqu’à sa clôture)</div>
                    <div><strong>Validité du lien :</strong> jusqu’au ${escapeHtml(expiresLabel)}</div>`
@@ -176,7 +217,13 @@ export async function sendInvitationEmail(
           </div>
           <p style="margin:24px 0;">
             <a href="${safeUrl}" style="display:inline-block;background:#FF6B1A;color:#14120F;text-decoration:none;font-weight:800;font-size:16px;padding:14px 24px;border:3px solid #14120F;border-radius:14px;box-shadow:4px 4px 0 #14120F;">
-              ${isProjectGuest ? "Rejoindre le projet" : "Activer mon compte"}
+              ${
+                isHackathonGuest
+                  ? "Rejoindre le hackathon"
+                  : isProjectGuest
+                  ? "Rejoindre le projet"
+                  : "Activer mon compte"
+              }
             </a>
           </p>
           <p style="margin:16px 0 0;font-size:13px;line-height:1.5;color:#5C554C;">
@@ -186,7 +233,9 @@ export async function sendInvitationEmail(
           <hr style="border:none;border-top:2px solid #E6DACB;margin:24px 0 16px;" />
           <p style="margin:0;font-size:12px;color:#5C554C;">
             ${
-              isProjectGuest
+              isHackathonGuest
+                ? "Cet email a été envoyé pour vous donner un accès invité limité à ce hackathon. Si vous n’êtes pas concerné, ignorez simplement ce message."
+                : isProjectGuest
                 ? "Cet email a été envoyé pour vous donner un accès collaborateur limité à ce projet. Si vous n’êtes pas concerné, ignorez simplement ce message."
                 : "Cet email a été envoyé automatiquement pour votre adresse Gmail. Si vous n’êtes pas concerné, ignorez simplement ce message."
             }

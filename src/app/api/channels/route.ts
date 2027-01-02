@@ -177,6 +177,13 @@ export async function PATCH(req: NextRequest) {
       include: {
         members: { select: { userId: true } },
         project: { select: { status: true, members: { select: { userId: true } } } },
+        hackathonTeam: {
+          select: {
+            hackathonId: true,
+            hackathon: { select: { status: true } },
+            members: { where: { status: "ACCEPTE" }, select: { userId: true } },
+          },
+        },
       },
     });
     if (!ch) return NextResponse.json({ error: "Canal introuvable." }, { status: 404 });
@@ -184,10 +191,16 @@ export async function PATCH(req: NextRequest) {
     let allowed = false;
     if (auth.user.role === "EXTERNE") {
       allowed =
-        ch.type === "PROJECT" &&
-        Boolean(ch.projectId) &&
-        ch.projectId === auth.user.guestProjectId &&
-        ch.project?.status !== "CLOTURE";
+        (ch.type === "PROJECT" &&
+          Boolean(ch.projectId) &&
+          ch.projectId === auth.user.guestProjectId &&
+          ch.project?.status !== "CLOTURE") ||
+        (ch.type === "HACKATHON" &&
+          Boolean(ch.hackathonTeam) &&
+          ch.hackathonTeam?.hackathonId === auth.user.guestHackathonId &&
+          ch.hackathonTeam?.hackathon.status !== "TERMINE" &&
+          (ch.members.some((m) => m.userId === auth.user.id) ||
+            Boolean(ch.hackathonTeam?.members.some((m) => m.userId === auth.user.id))));
     } else if (["GENERAL", "POLE", "TEAM"].includes(ch.type)) {
       allowed = true;
     } else if (

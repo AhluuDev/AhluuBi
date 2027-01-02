@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Trophy, Calendar, Users, ArrowRight, Trash2 } from "lucide-react";
+import { Plus, Trophy, Calendar, Users, ArrowRight, Trash2, ExternalLink } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { CardGridSkeleton, EmptyState, Modal } from "@/components/Brand";
@@ -14,6 +14,7 @@ interface HackathonItem {
   name: string;
   theme: string;
   description: string;
+  officialUrl?: string | null;
   startDate: string;
   endDate: string;
   registrationDeadline: string;
@@ -78,6 +79,18 @@ export default function HackathonsPage() {
     }
     toast("Hackathon créé !");
     setCreateOpen(false);
+    setForm({
+      name: "",
+      theme: "",
+      description: "",
+      rules: "",
+      officialUrl: "",
+      startDate: "",
+      endDate: "",
+      registrationDeadline: "",
+      minTeamSize: 2,
+      maxTeamSize: 4,
+    });
     loadHackathons();
   }
 
@@ -164,6 +177,17 @@ export default function HackathonsPage() {
                       <Users size={14} /> {h._count.teams} équipe(s) · taille {h.minTeamSize}–{h.maxTeamSize}
                     </span>
                     <div className="flex items-center gap-2">
+                      {h.officialUrl && (
+                        <a
+                          href={h.officialUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border-2 border-ink bg-bg hover:bg-yel text-ink font-bold transition-colors"
+                          title="Ouvrir le site du hackathon"
+                        >
+                          Site <ExternalLink size={12} />
+                        </a>
+                      )}
                       <Link
                         href={`/hackathons/${h.id}`}
                         className="inline-flex items-center gap-1 text-ink font-bold hover:text-acc transition-colors"
@@ -207,6 +231,16 @@ export default function HackathonsPage() {
           <div>
             <label className="block text-sm font-bold mb-1">Règles</label>
             <textarea rows={2} className="brut-field !py-2" value={form.rules} onChange={(e) => setForm({ ...form, rules: e.target.value })} />
+          </div>
+          <div>
+            <label className="block text-sm font-bold mb-1">Lien vers le site du hackathon</label>
+            <input
+              type="url"
+              className="brut-field"
+              value={form.officialUrl}
+              onChange={(e) => setForm({ ...form, officialUrl: e.target.value })}
+              placeholder="https://exemple-hackathon.com"
+            />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>

@@ -18,6 +18,13 @@ async function canAccessChannel(user: SafeUser, channelId: string) {
     include: {
       members: { select: { userId: true } },
       project: { include: { members: { select: { userId: true } } } },
+      hackathonTeam: {
+        select: {
+          hackathonId: true,
+          hackathon: { select: { status: true } },
+          members: { where: { status: "ACCEPTE" }, select: { userId: true } },
+        },
+      },
     },
   });
   if (!ch) return null;
@@ -27,6 +34,16 @@ async function canAccessChannel(user: SafeUser, channelId: string) {
       ch.projectId &&
       ch.projectId === user.guestProjectId &&
       ch.project?.status !== "CLOTURE"
+    ) {
+      return ch;
+    }
+    if (
+      ch.type === "HACKATHON" &&
+      ch.hackathonTeam &&
+      ch.hackathonTeam.hackathonId === user.guestHackathonId &&
+      ch.hackathonTeam.hackathon.status !== "TERMINE" &&
+      (ch.members.some((m) => m.userId === user.id) ||
+        ch.hackathonTeam.members.some((m) => m.userId === user.id))
     ) {
       return ch;
     }
@@ -213,7 +230,10 @@ export async function POST(req: NextRequest) {
         ...access.members.map((m) => m.userId),
       ];
     } else if (access.type === "HACKATHON") {
-      pushRecipientIds = access.members.map((m) => m.userId);
+      pushRecipientIds = [
+        ...access.members.map((m) => m.userId),
+        ...(access.hackathonTeam?.members.map((m) => m.userId) || []),
+      ];
     } else if (access.type === "POLE" && access.poleId) {
       const users = await prisma.user.findMany({
         where: {
