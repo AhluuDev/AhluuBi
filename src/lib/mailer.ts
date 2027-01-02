@@ -8,6 +8,7 @@ export interface SendInvitationEmailParams {
   poleName?: string | null;
   teamNames?: string[];
   projectName?: string | null;
+  projectProfile?: string | null;
   hackathonName?: string | null;
   hackathonTeamName?: string | null;
   invitedByName: string;
@@ -102,6 +103,7 @@ export async function sendInvitationEmail(
   const isHackathonGuest = Boolean(params.hackathonName);
   const isProjectGuest = !isHackathonGuest && Boolean(params.projectName);
   const safeProjectName = params.projectName ? escapeHtml(params.projectName) : "";
+  const safeProjectProfile = params.projectProfile ? escapeHtml(params.projectProfile) : "";
   const safeHackathonName = params.hackathonName ? escapeHtml(params.hackathonName) : "";
   const safeHackathonTeam = params.hackathonTeamName ? escapeHtml(params.hackathonTeamName) : "";
   const subject = isHackathonGuest
@@ -129,8 +131,9 @@ export async function sendInvitationEmail(
     ? [
         `Bonjour ${params.fullName},`,
         ``,
-        `${params.invitedByName} vous invite à collaborer sur le projet « ${params.projectName} » sur Ahluu Bi (AhluDev).`,
+        `${params.invitedByName} vous invite à collaborer sur le projet « ${params.projectName} » sur Ahluu Bi (AhluDev)${params.projectProfile ? ` au poste de ${params.projectProfile}` : ""}.`,
         ``,
+        `Rôle : Collaborateur${params.projectProfile ? ` (${params.projectProfile})` : ""}`,
         `Votre accès sera limité exclusivement à ce projet et sera fermé automatiquement dès sa clôture.`,
         ``,
         `Pour activer votre accès (lien unique valable jusqu'au ${expiresLabel}) :`,
@@ -207,6 +210,7 @@ export async function sendInvitationEmail(
                    <div><strong>Validité du lien :</strong> jusqu’au ${escapeHtml(expiresLabel)}</div>`
                 : isProjectGuest
                 ? `<div><strong>Projet :</strong> ${safeProjectName}</div>
+                   <div><strong>Rôle :</strong> Collaborateur${safeProjectProfile ? ` · <strong>Poste :</strong> ${safeProjectProfile}` : ""}</div>
                    <div><strong>Accès :</strong> Invité externe (uniquement ce projet, jusqu’à sa clôture)</div>
                    <div><strong>Validité du lien :</strong> jusqu’au ${escapeHtml(expiresLabel)}</div>`
                 : `<div><strong>Rôle :</strong> ${safeRole}</div>

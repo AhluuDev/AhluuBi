@@ -163,6 +163,7 @@ export async function POST(
       inviteUrl,
       roleLabel: ROLE_LABELS.EXTERNE,
       projectName: access.project.name,
+      projectProfile: cleanProfile,
       invitedByName: auth.user.fullName,
       expiresAt,
     });

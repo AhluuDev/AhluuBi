@@ -13,6 +13,7 @@ import {
   computeProgress,
   getLeadRoleForCategory,
   PROJECT_DESCRIPTION_MAX_LENGTH,
+  PROJECT_ROLE_LABELS,
   slugify,
 } from "@/lib/utils";
 
@@ -274,15 +275,19 @@ export async function POST(req: NextRequest) {
     await Promise.all(
       uniqueMemberIds
         .filter((uid) => uid !== auth.user.id)
-        .map((uid) =>
-          createNotification({
+        .map((uid) => {
+          const memberRole = uid === leadId ? leadRole : "COLLABORATEUR";
+          const roleLabel = PROJECT_ROLE_LABELS[memberRole] || memberRole;
+          return createNotification({
             userId: uid,
             type: "PROJECT_INVITE",
-            title: "Nouveau projet",
-            content: `${auth.user.fullName} vous a ajouté au projet « ${project.name} ».`,
+            title: `Ajout au projet : ${project.name}`,
+            emailMetaLine: `Rôle : ${roleLabel}`,
+            content: `${auth.user.fullName} vous a ajouté au projet « ${project.name} » avec le rôle ${roleLabel}.`,
             linkUrl: `/projects/${project.id}`,
-          })
-        )
+            sendEmail: true,
+          });
+        })
     );
 
     return NextResponse.json(

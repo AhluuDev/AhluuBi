@@ -79,6 +79,7 @@ export async function createNotification(params: {
   title: string;
   content: string;
   linkUrl?: string;
+  emailMetaLine?: string | null;
   sendEmail?: boolean;
   skipPush?: boolean;
 }) {
@@ -127,6 +128,7 @@ export async function createNotification(params: {
             badge: meta.badge,
             badgeColor: meta.badgeColor,
             title: params.title,
+            metaLine: params.emailMetaLine ?? null,
             content: params.content,
             ctaLabel: meta.ctaLabel,
             replyTo: adminEmail,

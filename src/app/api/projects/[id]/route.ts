@@ -21,6 +21,7 @@ import {
   computeProgress,
   getLeadRoleForCategory,
   PROJECT_DESCRIPTION_MAX_LENGTH,
+  PROJECT_ROLE_LABELS,
 } from "@/lib/utils";
 
 const updateProjectSchema = z.object({
@@ -379,14 +380,19 @@ export async function PATCH(
           profile: cleanProfile,
         });
       }
+      const roleLabel = PROJECT_ROLE_LABELS[projectRole] || projectRole;
       await createNotification({
         userId,
         type: "PROJECT_INVITE",
-        title: "Ajout à un projet",
+        title: `Ajout au projet : ${access.project.name}`,
+        emailMetaLine: cleanProfile
+          ? `Rôle : ${roleLabel} · Poste : ${cleanProfile}`
+          : `Rôle : ${roleLabel}`,
         content: cleanProfile
-          ? `${auth.user.fullName} vous a ajouté au projet « ${access.project.name} » en tant que ${cleanProfile}.`
-          : `${auth.user.fullName} vous a ajouté au projet « ${access.project.name} ».`,
+          ? `${auth.user.fullName} vous a ajouté au projet « ${access.project.name} » avec le rôle ${roleLabel} (poste : ${cleanProfile}).`
+          : `${auth.user.fullName} vous a ajouté au projet « ${access.project.name} » avec le rôle ${roleLabel}.`,
         linkUrl: `/projects/${id}`,
+        sendEmail: userId !== auth.user.id,
       });
       await logActivity({
         userId: auth.user.id,
@@ -402,7 +408,7 @@ export async function PATCH(
       const { userId, profile } = parsed.data.updateMemberProfile;
       const existingMember = await prisma.projectMember.findUnique({
         where: { projectId_userId: { projectId: id, userId } },
-        select: { userId: true },
+        select: { userId: true, projectRole: true },
       });
       if (!existingMember) {
         return NextResponse.json({ error: "Ce membre n'appartient pas au projet." }, { status: 404 });
@@ -424,12 +430,15 @@ export async function PATCH(
         profile: cleanProfile,
       });
       if (cleanProfile && userId !== auth.user.id) {
+        const roleLabel = PROJECT_ROLE_LABELS[existingMember.projectRole] || existingMember.projectRole;
         await createNotification({
           userId,
-          type: "TASK_ASSIGNED",
-          title: "Poste assigné sur un projet",
-          content: `${auth.user.fullName} vous a assigné le poste « ${cleanProfile} » sur « ${access.project.name} ».`,
-          linkUrl: `/tasks`,
+          type: "PROJECT_INVITE",
+          title: `Poste assigné : ${access.project.name}`,
+          emailMetaLine: `Rôle : ${roleLabel} · Poste : ${cleanProfile}`,
+          content: `${auth.user.fullName} vous a assigné le poste « ${cleanProfile} » (rôle : ${roleLabel}) sur le projet « ${access.project.name} ».`,
+          linkUrl: `/projects/${id}`,
+          sendEmail: true,
         });
       }
       await logActivity({
