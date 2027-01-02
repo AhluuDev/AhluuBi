@@ -377,6 +377,12 @@ export async function POST(
       if (!team.members.length && auth.user.role !== "ADMIN") {
         return NextResponse.json({ error: "Accès réservé aux membres de l'équipe." }, { status: 403 });
       }
+      if (checklist !== undefined && team.captainId !== auth.user.id) {
+        return NextResponse.json(
+          { error: "Seul le capitaine de l'équipe peut cocher les étapes." },
+          { status: 403 }
+        );
+      }
       const updated = await prisma.hackathonTeam.update({
         where: { id: teamId },
         data: {

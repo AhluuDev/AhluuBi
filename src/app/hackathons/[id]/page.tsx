@@ -458,6 +458,7 @@ export default function HackathonDetailPage() {
             {hackathon.teams.map((team) => {
               const accepted = team.members.filter((m) => m.status === "ACCEPTE");
               const pending = team.members.filter((m) => m.status === "DEMANDE");
+              const isTeamCaptain = !isExternal && team.captainId === user?.id;
               const isCaptain = !isExternal && (team.captainId === user?.id || user?.role === "ADMIN");
               const isMember = accepted.some((m) => m.userId === user?.id);
               const hasRequested = pending.some((m) => m.userId === user?.id);
@@ -657,32 +658,53 @@ export default function HackathonDetailPage() {
                     </div>
                   )}
 
-                  {/* Checklist for team members */}
+                  {/* Checklist for team members (only captain can check/uncheck) */}
                   {isMember && (
                     <div className="pt-2 border-t border-line space-y-1.5">
-                      <p className="text-xs font-bold uppercase text-mute">
-                        Checklist de préparation
-                      </p>
-                      {team.checklist.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            const updated = team.checklist.map((c) =>
-                              c.id === item.id ? { ...c, done: !c.done } : c
-                            );
-                            act({ action: "updateTeam", teamId: team.id, checklist: updated });
-                          }}
-                          className="flex items-center gap-2 text-sm w-full text-left hover:opacity-80"
-                        >
-                          <span className={`brut-cb !w-5 !h-5 ${item.done ? "brut-cb-done" : ""}`}>
-                            {item.done && <Check size={12} strokeWidth={3} />}
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold uppercase text-mute">
+                          Checklist de préparation
+                        </p>
+                        {!isTeamCaptain && (
+                          <span className="text-[11px] text-mute">
+                            Seul le capitaine peut cocher
                           </span>
-                          <span className={item.done ? "line-through text-mute" : ""}>
-                            {item.label}
-                          </span>
-                        </button>
-                      ))}
+                        )}
+                      </div>
+                      {team.checklist.map((item) =>
+                        isTeamCaptain && !isClosed ? (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              const updated = team.checklist.map((c) =>
+                                c.id === item.id ? { ...c, done: !c.done } : c
+                              );
+                              act({ action: "updateTeam", teamId: team.id, checklist: updated });
+                            }}
+                            className="flex items-center gap-2 text-sm w-full text-left hover:opacity-80"
+                          >
+                            <span className={`brut-cb !w-5 !h-5 ${item.done ? "brut-cb-done" : ""}`}>
+                              {item.done && <Check size={12} strokeWidth={3} />}
+                            </span>
+                            <span className={item.done ? "line-through text-mute" : ""}>
+                              {item.label}
+                            </span>
+                          </button>
+                        ) : (
+                          <div
+                            key={item.id}
+                            className="flex items-center gap-2 text-sm w-full text-left opacity-80 cursor-default"
+                          >
+                            <span className={`brut-cb !w-5 !h-5 ${item.done ? "brut-cb-done" : ""}`}>
+                              {item.done && <Check size={12} strokeWidth={3} />}
+                            </span>
+                            <span className={item.done ? "line-through text-mute" : ""}>
+                              {item.label}
+                            </span>
+                          </div>
+                        )
+                      )}
                     </div>
                   )}
 
