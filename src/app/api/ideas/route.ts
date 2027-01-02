@@ -8,8 +8,13 @@ import {
   IDEA_DESCRIPTION_MAX_LENGTH,
   parseIdeaAttachment,
 } from "@/lib/ideas";
-import { ensureProjectSchema } from "@/lib/projects";
-import { getLeadRoleForCategory, slugify, truncateProjectDescription } from "@/lib/utils";
+import { ensureProjectSchema, sanitizeNeededProfiles } from "@/lib/projects";
+import {
+  getLeadRoleForCategory,
+  isValidSafeUrl,
+  slugify,
+  truncateProjectDescription,
+} from "@/lib/utils";
 
 const ideaAttachmentSchema = z.object({
   name: z.string().trim().min(1).max(180),
@@ -169,6 +174,15 @@ export async function PATCH(req: NextRequest) {
       status,
       transformToProject,
       category,
+      projectName,
+      projectDescription: customProjectDescription,
+      objectives,
+      projectStatus,
+      startDate,
+      dueDate,
+      githubUrl,
+      driveFolderUrl,
+      neededProfiles,
       editIdea,
       title,
       description,
@@ -181,6 +195,15 @@ export async function PATCH(req: NextRequest) {
       status?: "OUVERTE" | "RETENUE" | "REFUSEE";
       transformToProject?: boolean;
       category?: "DEVELOPPEMENT" | "AUDIOVISUEL" | "CLIENT" | "INTERNE" | "COLLABORATION";
+      projectName?: string;
+      projectDescription?: string;
+      objectives?: string;
+      projectStatus?: "EN_PREPARATION" | "EN_COURS";
+      startDate?: string | null;
+      dueDate?: string | null;
+      githubUrl?: string | null;
+      driveFolderUrl?: string | null;
+      neededProfiles?: string[];
       editIdea?: boolean;
       title?: string;
       description?: string;
@@ -284,39 +307,90 @@ export async function PATCH(req: NextRequest) {
 
       await ensureProjectSchema();
 
+      const validCategories = ["DEVELOPPEMENT", "AUDIOVISUEL", "CLIENT", "INTERNE", "COLLABORATION"] as const;
       const projCategory =
-        category ||
-        (idea.projectCategory === "COLLABORATION"
+        category && (validCategories as readonly string[]).includes(category)
+          ? category
+          : idea.projectCategory === "COLLABORATION"
           ? "COLLABORATION"
           : idea.pole?.slug === "audiovisuel"
           ? "AUDIOVISUEL"
-          : "DEVELOPPEMENT");
+          : "DEVELOPPEMENT";
+      const finalProjectName = (projectName ?? idea.title).trim().slice(0, 120);
+      if (finalProjectName.length < 3) {
+        return NextResponse.json(
+          { error: "Le nom du projet doit contenir au moins 3 caractères." },
+          { status: 400 }
+        );
+      }
+
+      const cleanGithubUrl = (githubUrl || "").trim() || null;
+      const cleanDriveUrl = (driveFolderUrl || "").trim() || null;
+      if (cleanGithubUrl && !isValidSafeUrl(cleanGithubUrl)) {
+        return NextResponse.json({ error: "Lien GitHub invalide." }, { status: 400 });
+      }
+      if (cleanDriveUrl && !isValidSafeUrl(cleanDriveUrl)) {
+        return NextResponse.json({ error: "Lien Google Drive invalide." }, { status: 400 });
+      }
+
+      const parsedStartDate = startDate ? new Date(startDate) : new Date();
+      const parsedDueDate = dueDate ? new Date(dueDate) : null;
+      if (Number.isNaN(parsedStartDate.getTime())) {
+        return NextResponse.json({ error: "Date de début invalide." }, { status: 400 });
+      }
+      if (parsedDueDate && Number.isNaN(parsedDueDate.getTime())) {
+        return NextResponse.json({ error: "Date d'échéance invalide." }, { status: 400 });
+      }
+
+      const finalStatus =
+        projectStatus === "EN_COURS" || projectStatus === "EN_PREPARATION"
+          ? projectStatus
+          : "EN_PREPARATION";
+      const cleanObjectives = (objectives || "").trim().slice(0, 2000);
+      const cleanNeededProfiles = sanitizeNeededProfiles(neededProfiles);
+
       const projLeadId = idea.authorId;
-      const slug = `${slugify(idea.title) || "projet"}-${Date.now().toString(36)}`;
+      const slug = `${slugify(finalProjectName) || "projet"}-${Date.now().toString(36)}`;
       const leadRole = getLeadRoleForCategory(projCategory);
       const parsedAtt = parseIdeaAttachment(idea.attachment);
       const fullIdeaDescription =
         idea.description ||
         (parsedAtt ? `Description dans le fichier joint : ${parsedAtt.name}` : "");
-      const projectDescription = truncateProjectDescription(fullIdeaDescription);
+      const projectDescription = truncateProjectDescription(
+        customProjectDescription !== undefined
+          ? customProjectDescription.trim()
+          : fullIdeaDescription
+      );
 
       const project = await prisma.$transaction(async (tx) => {
         const created = await tx.project.create({
           data: {
             slug,
-            name: idea.title,
+            name: finalProjectName,
             description: projectDescription,
+            objectives: cleanObjectives,
             category: projCategory,
-            status: "EN_PREPARATION",
+            status: finalStatus,
+            githubUrl: projCategory === "AUDIOVISUEL" ? null : cleanGithubUrl,
+            neededProfiles: JSON.stringify(cleanNeededProfiles),
             leadId: projLeadId,
             createdById: auth.user.id,
             originIdeaId: idea.id,
-            startDate: new Date(),
+            startDate: parsedStartDate,
+            dueDate: parsedDueDate,
             members: {
               create: [{ userId: projLeadId, projectRole: leadRole }],
             },
             ...(projCategory === "AUDIOVISUEL"
-              ? { videoProduction: { create: { synopsis: fullIdeaDescription, stage: "IDEE" } } }
+              ? {
+                  videoProduction: {
+                    create: {
+                      synopsis: fullIdeaDescription,
+                      stage: "IDEE",
+                      driveFolderUrl: cleanDriveUrl,
+                    },
+                  },
+                }
               : {}),
           },
         });

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Plus,
   ArrowBigUp,
@@ -22,8 +23,15 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, ListSkeleton, Modal } from "@/components/Brand";
 import { FilePreviewModal, PreviewFile } from "@/components/FilePreviewModal";
+import { NeededProfilesInput } from "@/components/NeededProfilesInput";
 import { getCached, invalidateCached, setCached } from "@/lib/clientCache";
-import { formatRelative, IDEA_STATUS_LABELS } from "@/lib/utils";
+import {
+  formatRelative,
+  getProjectLeadLabel,
+  IDEA_STATUS_LABELS,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
+  truncateProjectDescription,
+} from "@/lib/utils";
 
 const MAX_DESC_LENGTH = 1000;
 const COLLAPSE_DESC_LENGTH = 380;
@@ -86,6 +94,7 @@ function renderCommentText(text: string) {
 
 export default function IdeasPage() {
   const { user, toast } = useAuth();
+  const router = useRouter();
   const cachedIdeas = getCached<IdeaItem[]>("ideas:popular");
   const cachedPoles = getCached<{ id: string; name: string }[]>("teams");
   const [ideas, setIdeas] = useState<IdeaItem[]>(cachedIdeas || []);
@@ -104,6 +113,22 @@ export default function IdeasPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [ideaToDelete, setIdeaToDelete] = useState<IdeaItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Transform idea to project modal (complete project sheet before creating)
+  const [ideaToTransform, setIdeaToTransform] = useState<IdeaItem | null>(null);
+  const [transforming, setTransforming] = useState(false);
+  const [transformForm, setTransformForm] = useState({
+    projectName: "",
+    category: "DEVELOPPEMENT",
+    projectStatus: "EN_PREPARATION",
+    projectDescription: "",
+    objectives: "",
+    neededProfiles: [] as string[],
+    startDate: "",
+    dueDate: "",
+    githubUrl: "",
+    driveFolderUrl: "",
+  });
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
   const [commentsByIdea, setCommentsByIdea] = useState<Record<string, IdeaComment[]>>({});
   const [loadingComments, setLoadingComments] = useState<Record<string, boolean>>({});
@@ -198,6 +223,73 @@ export default function IdeasPage() {
     } else {
       const d = await res.json().catch(() => ({}));
       toast(d.error || "Erreur.", "error");
+    }
+  }
+
+  function openTransformModal(idea: IdeaItem) {
+    const defaultCategory =
+      idea.projectCategory === "COLLABORATION"
+        ? "COLLABORATION"
+        : idea.pole?.slug === "audiovisuel"
+        ? "AUDIOVISUEL"
+        : "DEVELOPPEMENT";
+    const today = new Date().toISOString().slice(0, 10);
+    setTransformForm({
+      projectName: idea.title,
+      category: defaultCategory,
+      projectStatus: "EN_PREPARATION",
+      projectDescription: truncateProjectDescription(idea.description || ""),
+      objectives: "",
+      neededProfiles: [],
+      startDate: today,
+      dueDate: "",
+      githubUrl: "",
+      driveFolderUrl: "",
+    });
+    setIdeaToTransform(idea);
+  }
+
+  async function handleTransformSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!ideaToTransform) return;
+    setTransforming(true);
+    try {
+      const res = await fetch("/api/ideas", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ideaId: ideaToTransform.id,
+          transformToProject: true,
+          projectName: transformForm.projectName,
+          category: transformForm.category,
+          projectStatus: transformForm.projectStatus,
+          projectDescription: transformForm.projectDescription,
+          objectives: transformForm.objectives,
+          neededProfiles: transformForm.neededProfiles,
+          startDate: transformForm.startDate || null,
+          dueDate: transformForm.dueDate || null,
+          githubUrl: transformForm.category === "AUDIOVISUEL" ? null : transformForm.githubUrl || null,
+          driveFolderUrl:
+            transformForm.category === "AUDIOVISUEL" ? transformForm.driveFolderUrl || null : null,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || "Transformation impossible.", "error");
+        return;
+      }
+      invalidateCached("ideas:");
+      invalidateCached("projects");
+      invalidateCached("dashboard");
+      toast("Idée transformée en projet !");
+      setIdeaToTransform(null);
+      if (d.project?.id) {
+        router.push(`/projects/${d.project.id}`);
+      } else {
+        await loadIdeas();
+      }
+    } finally {
+      setTransforming(false);
     }
   }
 
@@ -655,13 +747,7 @@ export default function IdeasPage() {
                         idea.status !== "REFUSEE" && (
                           <button
                             type="button"
-                            onClick={() =>
-                              handleAction(
-                                idea.id,
-                                { transformToProject: true },
-                                "Idée transformée en projet !"
-                              )
-                            }
+                            onClick={() => openTransformModal(idea)}
                             className="brut-btn brut-btn-sm"
                           >
                             <Rocket size={14} /> Transformer en projet
@@ -1040,6 +1126,186 @@ export default function IdeasPage() {
             </button>
             <button type="submit" disabled={saving || uploadingFile} className="brut-btn">
               {saving ? "Enregistrement..." : editingIdea ? "Enregistrer" : "Publier l’idée"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={!!ideaToTransform}
+        onClose={() => !transforming && setIdeaToTransform(null)}
+        title="Transformer l’idée en projet"
+        subtitle={
+          ideaToTransform
+            ? `Complétez la fiche du projet. ${ideaToTransform.author.fullName} sera automatiquement ${getProjectLeadLabel(transformForm.category)}.`
+            : undefined
+        }
+      >
+        <form onSubmit={handleTransformSubmit} className="space-y-4">
+          <div>
+            <label className="block text-sm font-bold mb-1">Nom du projet *</label>
+            <input
+              required
+              minLength={3}
+              maxLength={120}
+              className="brut-field"
+              value={transformForm.projectName}
+              onChange={(e) =>
+                setTransformForm({ ...transformForm, projectName: e.target.value })
+              }
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-bold mb-1">Catégorie *</label>
+              <select
+                className="brut-field"
+                value={transformForm.category}
+                onChange={(e) =>
+                  setTransformForm({ ...transformForm, category: e.target.value })
+                }
+              >
+                <option value="DEVELOPPEMENT">Développement</option>
+                <option value="AUDIOVISUEL">Audiovisuel</option>
+                <option value="COLLABORATION">Collaboration (invités externes)</option>
+                <option value="CLIENT">Client</option>
+                <option value="INTERNE">Interne</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-bold mb-1">Statut initial</label>
+              <select
+                className="brut-field"
+                value={transformForm.projectStatus}
+                onChange={(e) =>
+                  setTransformForm({ ...transformForm, projectStatus: e.target.value })
+                }
+              >
+                <option value="EN_PREPARATION">En préparation</option>
+                <option value="EN_COURS">En cours</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-sm font-bold">Description (l’essentiel)</label>
+              <span className="text-[11px] font-semibold text-mute tabular-nums">
+                {transformForm.projectDescription.length} / {PROJECT_DESCRIPTION_MAX_LENGTH}
+              </span>
+            </div>
+            <textarea
+              rows={2}
+              maxLength={PROJECT_DESCRIPTION_MAX_LENGTH}
+              className="brut-field !py-2"
+              value={transformForm.projectDescription}
+              onChange={(e) =>
+                setTransformForm({
+                  ...transformForm,
+                  projectDescription: e.target.value.slice(0, PROJECT_DESCRIPTION_MAX_LENGTH),
+                })
+              }
+              placeholder="En 1 ou 2 phrases : l’essentiel du projet..."
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1">Objectifs</label>
+            <textarea
+              rows={2}
+              className="brut-field !py-2"
+              value={transformForm.objectives}
+              onChange={(e) =>
+                setTransformForm({ ...transformForm, objectives: e.target.value })
+              }
+              placeholder="Critères de réussite, livrables attendus..."
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-1">Profils recherchés</label>
+            <NeededProfilesInput
+              value={transformForm.neededProfiles}
+              onChange={(next) =>
+                setTransformForm({ ...transformForm, neededProfiles: next })
+              }
+              category={transformForm.category}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-bold mb-1">Date de début</label>
+              <input
+                type="date"
+                className="brut-field"
+                value={transformForm.startDate}
+                onChange={(e) =>
+                  setTransformForm({ ...transformForm, startDate: e.target.value })
+                }
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-bold mb-1">Date d’échéance</label>
+              <input
+                type="date"
+                className="brut-field"
+                value={transformForm.dueDate}
+                onChange={(e) =>
+                  setTransformForm({ ...transformForm, dueDate: e.target.value })
+                }
+              />
+            </div>
+          </div>
+
+          {transformForm.category === "AUDIOVISUEL" ? (
+            <div>
+              <label className="block text-sm font-bold mb-1">Dossier Google Drive (rushs)</label>
+              <input
+                type="url"
+                className="brut-field"
+                value={transformForm.driveFolderUrl}
+                onChange={(e) =>
+                  setTransformForm({ ...transformForm, driveFolderUrl: e.target.value })
+                }
+                placeholder="https://drive.google.com/..."
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="block text-sm font-bold mb-1">Dépôt GitHub</label>
+              <input
+                type="url"
+                className="brut-field"
+                value={transformForm.githubUrl}
+                onChange={(e) =>
+                  setTransformForm({ ...transformForm, githubUrl: e.target.value })
+                }
+                placeholder="https://github.com/AhluDev/..."
+              />
+            </div>
+          )}
+
+          {ideaToTransform?.attachment && (
+            <p className="text-xs font-semibold text-ink bg-yel/60 border-2 border-ink rounded-xl px-3 py-2 flex items-center gap-1.5">
+              <FileText size={13} className="shrink-0" />
+              Le fichier joint « {ideaToTransform.attachment.name} » sera copié automatiquement dans les Ressources du projet.
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={transforming}
+              onClick={() => setIdeaToTransform(null)}
+              className="brut-btn brut-btn-sec"
+            >
+              Annuler
+            </button>
+            <button type="submit" disabled={transforming} className="brut-btn">
+              <Rocket size={15} />
+              {transforming ? "Création du projet..." : "Créer le projet"}
             </button>
           </div>
         </form>
