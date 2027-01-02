@@ -398,6 +398,35 @@ export async function POST(
       return NextResponse.json({ team: updated });
     }
 
+    if (action === "deleteTeam") {
+      const teamId = typeof body.teamId === "string" ? body.teamId.trim() : "";
+      if (!teamId) {
+        return NextResponse.json({ error: "Identifiant d'équipe requis." }, { status: 400 });
+      }
+      const team = await prisma.hackathonTeam.findUnique({
+        where: { id: teamId },
+        select: { id: true, hackathonId: true, captainId: true },
+      });
+      if (!team || team.hackathonId !== id) {
+        return NextResponse.json({ error: "Équipe introuvable." }, { status: 404 });
+      }
+      if (team.captainId !== auth.user.id && auth.user.role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Seul le capitaine de l'équipe ou l'administrateur peut supprimer cette équipe." },
+          { status: 403 }
+        );
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.invitation.deleteMany({
+          where: { hackathonTeamId: team.id, acceptedAt: null },
+        });
+        await tx.hackathonTeam.delete({ where: { id: team.id } });
+      });
+
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "promoteToProject") {
       if (auth.user.role !== "ADMIN" && auth.user.role !== "COORDINATEUR") {
         return NextResponse.json(

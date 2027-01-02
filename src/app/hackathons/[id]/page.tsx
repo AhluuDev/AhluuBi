@@ -139,6 +139,10 @@ export default function HackathonDetailPage() {
   // Embedded team chat toggle (enables external guests to chat directly inside the hackathon)
   const [openChatTeamId, setOpenChatTeamId] = useState<string | null>(null);
 
+  // Delete team confirmation (captain / admin)
+  const [teamToDelete, setTeamToDelete] = useState<HackTeam | null>(null);
+  const [deletingTeam, setDeletingTeam] = useState(false);
+
   const isExternal = user?.role === "EXTERNE";
 
   const loadPendingInvites = useCallback(async () => {
@@ -285,6 +289,26 @@ export default function HackathonDetailPage() {
     }
     toast("Invitation annulée.");
     setPendingInvites((prev) => prev.filter((inv) => inv.id !== inviteId));
+  }
+
+  async function handleDeleteTeam() {
+    if (!teamToDelete) return;
+    setDeletingTeam(true);
+    try {
+      const ok = await act(
+        { action: "deleteTeam", teamId: teamToDelete.id },
+        "Équipe supprimée."
+      );
+      if (ok) {
+        if (openChatTeamId === teamToDelete.id) setOpenChatTeamId(null);
+        invalidateCached("hackathons");
+        invalidateCached("channels");
+        setTeamToDelete(null);
+        await loadPendingInvites();
+      }
+    } finally {
+      setDeletingTeam(false);
+    }
   }
 
   async function handleDelete() {
@@ -516,6 +540,17 @@ export default function HackathonDetailPage() {
                           title="Transformer en projet de la team"
                         >
                           <Rocket size={14} />
+                        </button>
+                      )}
+                      {isCaptain && (
+                        <button
+                          type="button"
+                          onClick={() => setTeamToDelete(team)}
+                          className="p-2 rounded-lg border-2 border-ink bg-white hover:bg-[#FFD6E5] text-hi transition-colors"
+                          title="Supprimer l’équipe"
+                          aria-label="Supprimer l’équipe"
+                        >
+                          <Trash2 size={14} />
                         </button>
                       )}
                     </div>
@@ -994,6 +1029,34 @@ export default function HackathonDetailPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Team Modal */}
+      <Modal
+        open={!!teamToDelete}
+        onClose={() => !deletingTeam && setTeamToDelete(null)}
+        title={teamToDelete ? `Supprimer l’équipe « ${teamToDelete.name} » ?` : "Supprimer l’équipe ?"}
+        subtitle="L’équipe, sa checklist, ses invitations externes en attente et son salon de discussion privé seront supprimés définitivement."
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={deletingTeam}
+            onClick={() => setTeamToDelete(null)}
+            className="brut-btn brut-btn-sec"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={deletingTeam}
+            onClick={handleDeleteTeam}
+            className="brut-btn brut-btn-danger"
+          >
+            <Trash2 size={15} />
+            {deletingTeam ? "Suppression..." : "Supprimer"}
+          </button>
+        </div>
       </Modal>
 
       {/* Delete Modal */}
