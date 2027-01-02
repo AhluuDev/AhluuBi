@@ -8,7 +8,7 @@ import { useAuth } from "@/components/AuthContext";
 import { Avatar, CategoryTag, KanbanSkeleton, Modal } from "@/components/Brand";
 import { TaskModal } from "@/components/TaskModal";
 import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
-import { formatRelative, formatShortDate, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from "@/lib/utils";
+import { formatRelative, formatShortDate, getProjectLeadLabel, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from "@/lib/utils";
 
 interface TaskItem {
   id: string;
@@ -525,7 +525,7 @@ export default function TasksPage() {
                   <div>
                     <p className="font-bold py-1">{selectedTask.assignee.fullName}</p>
                     <p className="text-[10px] text-mute leading-snug">
-                      Seul le Scrum Master du projet peut réassigner.
+                      Seul le {getProjectLeadLabel(selectedTask.project?.category)} du projet peut réassigner.
                     </p>
                   </div>
                 ) : (
@@ -548,7 +548,7 @@ export default function TasksPage() {
                       )}
                     </select>
                     <p className="text-[10px] text-mute mt-1 leading-snug">
-                      Seul le Scrum Master peut assigner à un autre membre.
+                      Seul le {getProjectLeadLabel(selectedTask.project?.category)} peut assigner à un autre membre.
                     </p>
                   </div>
                 )}

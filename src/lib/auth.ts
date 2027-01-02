@@ -417,8 +417,8 @@ export function computeProjectAccess<
 
   const canView = isAdmin || !!membership || project.leadId === user.id;
   const canManage = (isAdmin || isLead) && (!isClosed || isAdmin);
-  const canAssign = isScrumMaster && !isClosed;
-  const canDelete = isAdmin || isScrumMaster;
+  const canAssign = isLead && !isClosed;
+  const canDelete = isAdmin || isLead;
   const canEdit =
     !isClosed &&
     (isAdmin || isLead || memberRole === "COLLABORATEUR");

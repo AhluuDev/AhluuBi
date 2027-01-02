@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess, requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
-import { TASK_STATUS_LABELS } from "@/lib/utils";
+import { getProjectLeadLabel, TASK_STATUS_LABELS } from "@/lib/utils";
 
 const updateTaskSchema = z.object({
   title: z.string().min(2).max(160).optional(),
@@ -107,8 +107,9 @@ export async function PATCH(
           );
         }
         if (!projectAccess.canAssign) {
+          const leadLabel = getProjectLeadLabel(projectAccess.project.category);
           return NextResponse.json(
-            { error: "Seul le Scrum Master de ce projet peut assigner une tâche à un autre membre." },
+            { error: `Seul le ${leadLabel} de ce projet peut assigner une tâche à un autre membre.` },
             { status: 403 }
           );
         }

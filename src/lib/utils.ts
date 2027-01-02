@@ -138,6 +138,12 @@ export const PROJECT_ROLE_LABELS: Record<string, string> = {
   OBSERVATEUR: "Observateur",
 };
 
+export function getProjectLeadLabel(category?: string | null): string {
+  if (category === "AUDIOVISUEL") return "Chef de vidéo";
+  if (category === "DEVELOPPEMENT") return "Scrum Master";
+  return "Responsable";
+}
+
 export const TASK_STATUS_LABELS: Record<string, string> = {
   A_FAIRE: "À faire",
   EN_COURS: "En cours",

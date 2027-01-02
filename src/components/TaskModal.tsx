@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Modal } from "./Brand";
 import { useAuth } from "./AuthContext";
+import { getProjectLeadLabel } from "@/lib/utils";
 
 interface MemberOption {
   id: string;
@@ -12,6 +13,7 @@ interface MemberOption {
 interface ProjectOption {
   id: string;
   name: string;
+  category?: string;
   status?: string;
   lead?: MemberOption | null;
   members?: { userId?: string; projectRole?: string; user: MemberOption }[];
@@ -34,10 +36,15 @@ function extractProjectMembers(project?: ProjectOption | null): MemberOption[] {
   return list;
 }
 
-function isUserScrumMaster(project: ProjectOption | null, userId?: string): boolean {
+function canUserAssignInProject(project: ProjectOption | null, userId?: string): boolean {
   if (!project || !userId || project.status === "CLOTURE") return false;
+  if (project.lead?.id === userId) return true;
   return (project.members || []).some(
-    (m) => (m.user?.id === userId || m.userId === userId) && m.projectRole === "SCRUM_MASTER"
+    (m) =>
+      (m.user?.id === userId || m.userId === userId) &&
+      (m.projectRole === "SCRUM_MASTER" ||
+        m.projectRole === "CHEF_VIDEO" ||
+        m.projectRole === "RESPONSABLE")
   );
 }
 
@@ -97,7 +104,7 @@ export function TaskModal({
   );
 
   const canAssignOthers = useMemo(
-    () => isUserScrumMaster(selectedProject, user?.id),
+    () => canUserAssignInProject(selectedProject, user?.id),
     [selectedProject, user?.id]
   );
 
@@ -121,7 +128,7 @@ export function TaskModal({
     }
     const nextProj = projects.find((p) => p.id === nextProjectId) || null;
     const allowed = extractProjectMembers(nextProj);
-    const sm = isUserScrumMaster(nextProj, user?.id);
+    const sm = canUserAssignInProject(nextProj, user?.id);
     if (sm) {
       if (assigneeId && !allowed.some((m) => m.id === assigneeId)) {
         setAssigneeId(user?.id && allowed.some((m) => m.id === user.id) ? user.id : "");
@@ -223,7 +230,9 @@ export function TaskModal({
             <p className="text-[11px] text-mute mt-1">
               {canAssignOthers
                 ? "Seuls les intervenants de ce projet peuvent être assignés."
-                : "Seul le Scrum Master du projet peut assigner une tâche à un autre intervenant."}
+                : selectedProject
+                ? `Seul le ${getProjectLeadLabel(selectedProject.category)} du projet peut assigner une tâche à un autre intervenant.`
+                : "Seul le responsable du projet (Scrum Master / Chef de vidéo) peut assigner une tâche à un autre intervenant."}
             </p>
           </div>
         </div>

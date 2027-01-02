@@ -40,6 +40,7 @@ import {
   formatRelative,
   formatShortDate,
   getGoogleDriveEmbedUrl,
+  getProjectLeadLabel,
   PROJECT_DESCRIPTION_MAX_LENGTH,
   PROJECT_ROLE_LABELS,
   PROJECT_STATUS_LABELS,
@@ -338,7 +339,10 @@ export function ProjectDetailClient() {
 
   async function assignTask(taskId: string, assigneeId: string) {
     if (!perms.canAssign) {
-      toast("Seul le Scrum Master de ce projet peut assigner une tâche à un autre membre.", "error");
+      toast(
+        `Seul le ${getProjectLeadLabel(project?.category)} de ce projet peut assigner une tâche à un autre membre.`,
+        "error"
+      );
       return;
     }
     const res = await fetch(`/api/tasks/${taskId}`, {
