@@ -81,6 +81,7 @@ interface ProjectDetail {
     priority: string;
     dueDate: string | null;
     assignee: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null } | null;
+    assignees?: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null }[];
   }[];
   resources: {
     id: string;
@@ -337,7 +338,7 @@ export function ProjectDetailClient() {
     loadProject();
   }
 
-  async function assignTask(taskId: string, assigneeId: string) {
+  async function assignTaskMembers(taskId: string, assigneeIds: string[]) {
     if (!perms.canAssign) {
       toast(
         `Seul le ${getProjectLeadLabel(project?.category)} de ce projet peut assigner une tâche à un autre membre.`,
@@ -348,14 +349,16 @@ export function ProjectDetailClient() {
     const res = await fetch(`/api/tasks/${taskId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assigneeId: assigneeId || null }),
+      body: JSON.stringify({ assigneeIds }),
     });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) {
       toast(d.error || "Assignation impossible.", "error");
       return;
     }
-    toast("Responsable mis à jour !");
+    invalidateCached("tasks:");
+    invalidateCached("dashboard");
+    toast("Responsables mis à jour !");
     loadProject();
   }
 
@@ -1134,7 +1137,18 @@ export function ProjectDetailClient() {
                     </span>
                   </div>
                   <div className="space-y-2.5 flex-1">
-                    {items.map((task) => (
+                    {items.map((task) => {
+                      const taskAssignees =
+                        task.assignees && task.assignees.length > 0
+                          ? task.assignees
+                          : task.assignee
+                          ? [task.assignee]
+                          : [];
+                      const assignedIdSet = new Set(taskAssignees.map((a) => a.id));
+                      const unassignedMembers = project.members.filter(
+                        (m) => !assignedIdSet.has(m.userId)
+                      );
+                      return (
                       <div
                         key={task.id}
                         draggable={perms.canEdit}
@@ -1144,12 +1158,27 @@ export function ProjectDetailClient() {
                         <p className="font-semibold text-sm">{task.title}</p>
                         <div className="flex items-center justify-between text-xs">
                           <div className="flex items-center gap-1.5">
-                            {task.assignee && (
-                              <Avatar
-                                name={task.assignee.fullName}
-                                color={task.assignee.avatarColor}
-                                size={22}
-                              />
+                            {taskAssignees.length > 0 && (
+                              <div
+                                className="flex items-center -space-x-1.5"
+                                title={taskAssignees.map((a) => a.fullName).join(", ")}
+                              >
+                                {taskAssignees.slice(0, 4).map((a) => (
+                                  <span key={a.id} className="inline-flex rounded-full ring-2 ring-bg">
+                                    <Avatar
+                                      name={a.fullName}
+                                      color={a.avatarColor}
+                                      url={a.avatarUrl}
+                                      size={22}
+                                    />
+                                  </span>
+                                ))}
+                                {taskAssignees.length > 4 && (
+                                  <span className="inline-flex items-center justify-center rounded-full bg-yel border border-ink text-[10px] font-bold px-1 h-[22px] ring-2 ring-bg">
+                                    +{taskAssignees.length - 4}
+                                  </span>
+                                )}
+                              </div>
                             )}
                             {task.priority === "HAUTE" ? (
                               <span className="text-hi font-bold inline-flex items-center gap-0.5">
@@ -1164,22 +1193,68 @@ export function ProjectDetailClient() {
                         {(perms.canAssign || perms.canEdit) && (
                           <div className="space-y-1.5">
                             {perms.canAssign ? (
-                              <select
-                                aria-label={`Responsable de ${task.title}`}
-                                value={task.assignee?.id || ""}
-                                onChange={(e) => assignTask(task.id, e.target.value)}
-                                className="w-full text-[11px] font-semibold border border-line rounded-lg px-2 py-1 bg-white"
-                              >
-                                <option value="">Non assignée</option>
-                                {project.members.map((m) => (
-                                  <option key={m.userId} value={m.userId}>
-                                    {m.user.fullName}
-                                  </option>
-                                ))}
-                              </select>
+                              <div className="space-y-1">
+                                {taskAssignees.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {taskAssignees.map((a) => (
+                                      <span
+                                        key={a.id}
+                                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-yel border border-ink"
+                                      >
+                                        <span className="truncate max-w-[95px]">
+                                          {a.fullName.split(" ")[0]}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          aria-label={`Retirer ${a.fullName}`}
+                                          onClick={() =>
+                                            assignTaskMembers(
+                                              task.id,
+                                              taskAssignees
+                                                .map((x) => x.id)
+                                                .filter((uid) => uid !== a.id)
+                                            )
+                                          }
+                                          className="hover:text-hi leading-none"
+                                        >
+                                          ×
+                                        </button>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {unassignedMembers.length > 0 && (
+                                  <select
+                                    aria-label={`Ajouter un responsable à ${task.title}`}
+                                    value=""
+                                    onChange={(e) => {
+                                      const nextId = e.target.value;
+                                      if (!nextId) return;
+                                      assignTaskMembers(task.id, [
+                                        ...taskAssignees.map((a) => a.id),
+                                        nextId,
+                                      ]);
+                                    }}
+                                    className="w-full text-[11px] font-semibold border border-line rounded-lg px-2 py-1 bg-white"
+                                  >
+                                    <option value="">
+                                      {taskAssignees.length > 0
+                                        ? "+ Ajouter un responsable..."
+                                        : "Assigner un responsable..."}
+                                    </option>
+                                    {unassignedMembers.map((m) => (
+                                      <option key={m.userId} value={m.userId}>
+                                        {m.user.fullName}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
                             ) : (
                               <p className="text-[11px] text-mute truncate">
-                                {task.assignee ? task.assignee.fullName : "Non assignée"}
+                                {taskAssignees.length > 0
+                                  ? taskAssignees.map((a) => a.fullName).join(", ")
+                                  : "Non assignée"}
                               </p>
                             )}
                             {perms.canEdit && (
@@ -1199,7 +1274,8 @@ export function ProjectDetailClient() {
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               );

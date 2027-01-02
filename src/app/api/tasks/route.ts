@@ -3,6 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess, requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
+import {
+  ensureTaskAssigneeSchema,
+  normalizeTaskAssignees,
+  resolveRequestedAssigneeIds,
+  TASK_ASSIGNEE_USER_SELECT,
+} from "@/lib/tasks";
 import { getProjectLeadLabel } from "@/lib/utils";
 
 const createTaskSchema = z.object({
@@ -13,12 +19,15 @@ const createTaskSchema = z.object({
   status: z.enum(["A_FAIRE", "EN_COURS", "EN_REVISION", "TERMINEE"]).default("A_FAIRE"),
   priority: z.enum(["HAUTE", "MOYENNE", "BASSE"]).default("MOYENNE"),
   assigneeId: z.string().nullable().optional(),
+  assigneeIds: z.array(z.string().min(1)).max(30).optional(),
   dueDate: z.string().nullable().optional(),
 });
 
 export async function GET(req: NextRequest) {
   const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
+
+  await ensureTaskAssigneeSchema();
 
   const projectId = req.nextUrl.searchParams.get("projectId") || undefined;
   const assignee = req.nextUrl.searchParams.get("assignee") || undefined;
@@ -38,36 +47,56 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const targetAssigneeId = assignee === "me" ? auth.user.id : assignee;
+  const andClauses: Record<string, unknown>[] = [];
+
+  if (projectId) {
+    andClauses.push({ projectId });
+  } else {
+    andClauses.push({ hackathonTeamId: null });
+    if (!isAdmin) {
+      andClauses.push({
+        OR: [
+          { assigneeId: auth.user.id },
+          { assignees: { some: { userId: auth.user.id } } },
+          { project: { members: { some: { userId: auth.user.id } } } },
+          { project: { leadId: auth.user.id } },
+        ],
+      });
+    }
+  }
+
+  if (targetAssigneeId) {
+    andClauses.push({
+      OR: [
+        { assigneeId: targetAssigneeId },
+        { assignees: { some: { userId: targetAssigneeId } } },
+      ],
+    });
+  }
+  if (status) andClauses.push({ status });
+  if (priority) andClauses.push({ priority });
+  if (q) {
+    andClauses.push({
+      OR: [{ title: { contains: q } }, { description: { contains: q } }],
+    });
+  }
+
   const tasks = await prisma.task.findMany({
-    where: {
-      ...(projectId
-        ? { projectId }
-        : {
-            hackathonTeamId: null,
-            ...(isAdmin
-              ? {}
-              : {
-                  OR: [
-                    { assigneeId: auth.user.id },
-                    { project: { members: { some: { userId: auth.user.id } } } },
-                    { project: { leadId: auth.user.id } },
-                  ],
-                }),
-          }),
-      ...(assignee === "me" ? { assigneeId: auth.user.id } : assignee ? { assigneeId: assignee } : {}),
-      ...(status ? { status } : {}),
-      ...(priority ? { priority } : {}),
-      ...(q ? { OR: [{ title: { contains: q } }, { description: { contains: q } }] } : {}),
-    },
+    where: andClauses.length > 0 ? { AND: andClauses } : {},
     include: {
       project: { select: { id: true, name: true, slug: true, category: true, status: true } },
-      assignee: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+      assignee: { select: TASK_ASSIGNEE_USER_SELECT },
+      assignees: {
+        include: { user: { select: TASK_ASSIGNEE_USER_SELECT } },
+        orderBy: { assignedAt: "asc" },
+      },
       creator: { select: { id: true, fullName: true, pseudo: true } },
     },
     orderBy: [{ status: "asc" }, { order: "asc" }, { dueDate: "asc" }, { createdAt: "desc" }],
   });
 
-  return NextResponse.json({ tasks });
+  return NextResponse.json({ tasks: tasks.map(normalizeTaskAssignees) });
 }
 
 export async function POST(req: NextRequest) {
@@ -75,6 +104,7 @@ export async function POST(req: NextRequest) {
   if ("error" in auth) return auth.error;
 
   try {
+    await ensureTaskAssigneeSchema();
     const body = await req.json();
     const parsed = createTaskSchema.safeParse(body);
     if (!parsed.success) {
@@ -105,9 +135,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const assigneeId = parsed.data.assigneeId?.trim() || null;
-    if (assigneeId) {
-      if (assigneeId !== auth.user.id) {
+    const assigneeIds = resolveRequestedAssigneeIds({
+      assigneeId: parsed.data.assigneeId,
+      assigneeIds: parsed.data.assigneeIds,
+    }) || [];
+
+    if (assigneeIds.length > 0) {
+      const hasOtherUser = assigneeIds.some((uid) => uid !== auth.user.id);
+      if (hasOtherUser) {
         if (!projectAccess?.project) {
           return NextResponse.json(
             { error: "Vous ne pouvez pas assigner une tâche à un autre membre." },
@@ -124,19 +159,21 @@ export async function POST(req: NextRequest) {
       }
 
       if (projectAccess?.project) {
-        const targetUser = await prisma.user.findUnique({
-          where: { id: assigneeId },
-          select: { id: true, status: true },
+        const targetUsers = await prisma.user.findMany({
+          where: { id: { in: assigneeIds }, status: "ACTIF" },
+          select: { id: true },
         });
-        if (!targetUser || targetUser.status !== "ACTIF") {
-          return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
+        if (targetUsers.length !== assigneeIds.length) {
+          return NextResponse.json({ error: "Un responsable sélectionné est introuvable ou inactif." }, { status: 400 });
         }
-        const isProjectParticipant =
-          projectAccess.project.leadId === assigneeId ||
-          projectAccess.project.members.some((m) => m.userId === assigneeId);
-        if (!isProjectParticipant) {
+        const participantSet = new Set([
+          projectAccess.project.leadId,
+          ...projectAccess.project.members.map((m) => m.userId),
+        ]);
+        const invalidParticipant = assigneeIds.find((uid) => !participantSet.has(uid));
+        if (invalidParticipant) {
           return NextResponse.json(
-            { error: "Ce membre n'est pas intervenant dans ce projet." },
+            { error: "Tous les responsables doivent être intervenants dans ce projet." },
             { status: 400 }
           );
         }
@@ -151,14 +188,21 @@ export async function POST(req: NextRequest) {
         description: parsed.data.description?.trim() || "",
         status: parsed.data.status,
         priority: parsed.data.priority,
-        assigneeId,
+        assigneeId: assigneeIds[0] ?? null,
         creatorId: auth.user.id,
         dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null,
         completedAt: parsed.data.status === "TERMINEE" ? new Date() : null,
+        ...(assigneeIds.length > 0
+          ? { assignees: { create: assigneeIds.map((userId) => ({ userId })) } }
+          : {}),
       },
       include: {
         project: { select: { id: true, name: true, slug: true, category: true } },
-        assignee: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+        assignee: { select: TASK_ASSIGNEE_USER_SELECT },
+        assignees: {
+          include: { user: { select: TASK_ASSIGNEE_USER_SELECT } },
+          orderBy: { assignedAt: "asc" },
+        },
       },
     });
 
@@ -173,17 +217,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (assigneeId && assigneeId !== auth.user.id) {
-      await createNotification({
-        userId: assigneeId,
-        type: "TASK_ASSIGNED",
-        title: "Nouvelle tâche assignée",
-        content: `${auth.user.fullName} vous a assigné : « ${task.title} ».`,
-        linkUrl: task.projectId ? `/projects/${task.projectId}` : `/tasks`,
-      });
+    const notifyIds = assigneeIds.filter((uid) => uid !== auth.user.id);
+    if (notifyIds.length > 0) {
+      await Promise.all(
+        notifyIds.map((uid) =>
+          createNotification({
+            userId: uid,
+            type: "TASK_ASSIGNED",
+            title: "Nouvelle tâche assignée",
+            content: `${auth.user.fullName} vous a assigné : « ${task.title} ».`,
+            linkUrl: task.projectId ? `/projects/${task.projectId}` : `/tasks`,
+          })
+        )
+      );
     }
 
-    return NextResponse.json({ task }, { status: 201 });
+    return NextResponse.json({ task: normalizeTaskAssignees(task) }, { status: 201 });
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });

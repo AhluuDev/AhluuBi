@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { Check } from "lucide-react";
 import { Modal } from "./Brand";
 import { useAuth } from "./AuthContext";
 import { getProjectLeadLabel } from "@/lib/utils";
@@ -65,7 +66,7 @@ export function TaskModal({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [projectId, setProjectId] = useState(defaultProjectId || "");
-  const [assigneeId, setAssigneeId] = useState(user?.id || "");
+  const [assigneeIds, setAssigneeIds] = useState<string[]>(user?.id ? [user.id] : []);
   const [priority, setPriority] = useState("MOYENNE");
   const [status, setStatus] = useState(defaultStatus);
   const [dueDate, setDueDate] = useState("");
@@ -76,7 +77,7 @@ export function TaskModal({
     if (!open) return;
     setProjectId(defaultProjectId || "");
     setStatus(defaultStatus);
-    setAssigneeId(user?.id || "");
+    setAssigneeIds(user?.id ? [user.id] : []);
     fetch("/api/projects")
       .then((r) => (r.ok ? r.json() : { projects: [] }))
       .then((pData) => {
@@ -88,12 +89,12 @@ export function TaskModal({
           const proj = loadedProjects.find((p) => p.id === nextProjId) || null;
           const allowed = extractProjectMembers(proj);
           if (user?.id && allowed.some((m) => m.id === user.id)) {
-            setAssigneeId(user.id);
+            setAssigneeIds([user.id]);
           } else {
-            setAssigneeId("");
+            setAssigneeIds([]);
           }
         } else {
-          setAssigneeId(user?.id || "");
+          setAssigneeIds(user?.id ? [user.id] : []);
         }
       });
   }, [open, defaultProjectId, defaultStatus, user?.id]);
@@ -123,19 +124,28 @@ export function TaskModal({
   function handleProjectChange(nextProjectId: string) {
     setProjectId(nextProjectId);
     if (!nextProjectId) {
-      setAssigneeId(user?.id || "");
+      setAssigneeIds(user?.id ? [user.id] : []);
       return;
     }
     const nextProj = projects.find((p) => p.id === nextProjectId) || null;
     const allowed = extractProjectMembers(nextProj);
-    const sm = canUserAssignInProject(nextProj, user?.id);
-    if (sm) {
-      if (assigneeId && !allowed.some((m) => m.id === assigneeId)) {
-        setAssigneeId(user?.id && allowed.some((m) => m.id === user.id) ? user.id : "");
-      }
+    const allowedSet = new Set(allowed.map((m) => m.id));
+    const canAssign = canUserAssignInProject(nextProj, user?.id);
+    if (canAssign) {
+      setAssigneeIds((prev) => {
+        const kept = prev.filter((id) => allowedSet.has(id));
+        if (kept.length > 0) return kept;
+        return user?.id && allowedSet.has(user.id) ? [user.id] : [];
+      });
     } else {
-      setAssigneeId(user?.id && allowed.some((m) => m.id === user.id) ? user.id : "");
+      setAssigneeIds(user?.id && allowedSet.has(user.id) ? [user.id] : []);
     }
+  }
+
+  function toggleAssignee(memberId: string) {
+    setAssigneeIds((prev) =>
+      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+    );
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -150,7 +160,8 @@ export function TaskModal({
           title,
           description,
           projectId: projectId || null,
-          assigneeId: assigneeId || null,
+          assigneeId: assigneeIds[0] || null,
+          assigneeIds,
           priority,
           status,
           dueDate: dueDate || null,
@@ -197,44 +208,75 @@ export function TaskModal({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-sm font-bold mb-1">Projet</label>
-            <select
-              className="brut-field"
-              value={projectId}
-              onChange={(e) => handleProjectChange(e.target.value)}
-            >
-              <option value="">Sans projet</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+        <div>
+          <label className="block text-sm font-bold mb-1">Projet</label>
+          <select
+            className="brut-field"
+            value={projectId}
+            onChange={(e) => handleProjectChange(e.target.value)}
+          >
+            <option value="">Sans projet</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <label className="block text-sm font-bold">
+              Responsable(s){" "}
+              {assigneeIds.length > 0 && (
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-yel border border-ink ml-1">
+                  {assigneeIds.length}
+                </span>
+              )}
+            </label>
+            {assigneeIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAssigneeIds([])}
+                className="text-[11px] font-bold text-mute hover:text-ink underline"
+              >
+                Tout désélectionner
+              </button>
+            )}
           </div>
-          <div>
-            <label className="block text-sm font-bold mb-1">Responsable</label>
-            <select
-              className="brut-field"
-              value={assigneeId}
-              onChange={(e) => setAssigneeId(e.target.value)}
-            >
-              <option value="">Non assignée</option>
-              {availableMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.id === user?.id ? `${m.fullName} (moi)` : m.fullName}
-                </option>
-              ))}
-            </select>
-            <p className="text-[11px] text-mute mt-1">
-              {canAssignOthers
-                ? "Seuls les intervenants de ce projet peuvent être assignés."
-                : selectedProject
-                ? `Seul le ${getProjectLeadLabel(selectedProject.category)} du projet peut assigner une tâche à un autre intervenant.`
-                : "Seul le responsable du projet (Scrum Master / Chef de vidéo) peut assigner une tâche à un autre intervenant."}
+          {availableMembers.length === 0 ? (
+            <p className="text-xs text-mute border-2 border-dashed border-line rounded-xl px-3 py-2">
+              Aucun intervenant disponible pour ce projet.
             </p>
-          </div>
+          ) : (
+            <div className="flex flex-wrap gap-2 p-2.5 rounded-xl border-2 border-ink bg-bg max-h-[150px] overflow-y-auto">
+              {availableMembers.map((m) => {
+                const selected = assigneeIds.includes(m.id);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => toggleAssignee(m.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border-2 text-xs font-bold transition-all ${
+                      selected
+                        ? "bg-yel border-ink text-ink shadow-brut-sm"
+                        : "bg-white border-line text-ink hover:border-ink"
+                    }`}
+                  >
+                    {selected && <Check size={12} strokeWidth={3} />}
+                    <span>{m.id === user?.id ? `${m.fullName} (moi)` : m.fullName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-[11px] text-mute mt-1">
+            {canAssignOthers
+              ? "Sélectionnez un ou plusieurs intervenants de ce projet."
+              : selectedProject
+              ? `Seul le ${getProjectLeadLabel(selectedProject.category)} du projet peut assigner une tâche à d’autres intervenants.`
+              : "Seul le responsable du projet (Scrum Master / Chef de vidéo) peut assigner une tâche à d’autres intervenants."}
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

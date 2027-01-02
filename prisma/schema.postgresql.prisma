@@ -78,6 +78,7 @@ model User {
   createdProjects     Project[]             @relation("ProjectCreator")
   projectMemberships  ProjectMember[]
   assignedTasks       Task[]                @relation("TaskAssignee")
+  taskAssignments     TaskAssignee[]
   createdTasks        Task[]                @relation("TaskCreator")
   comments            Comment[]
   videoReviews        VideoReview[]
@@ -271,9 +272,23 @@ model Task {
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
+  assignees TaskAssignee[]
+
   @@index([projectId])
   @@index([assigneeId])
   @@index([status])
+}
+
+model TaskAssignee {
+  taskId     String
+  userId     String
+  assignedAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId])
+  @@index([userId])
 }
 
 model Comment {

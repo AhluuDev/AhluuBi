@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { activeAnnouncementWhere, ensureAnnouncementSchema } from "@/lib/announcements";
+import {
+  ensureTaskAssigneeSchema,
+  normalizeTaskAssignees,
+  TASK_ASSIGNEE_USER_SELECT,
+} from "@/lib/tasks";
 import { computeProgress } from "@/lib/utils";
 
 export async function GET() {
@@ -10,7 +15,14 @@ export async function GET() {
   const user = auth.user;
 
   const isAdmin = user.role === "ADMIN";
-  await ensureAnnouncementSchema();
+  await Promise.all([ensureAnnouncementSchema(), ensureTaskAssigneeSchema()]);
+
+  const myTaskWhere = {
+    OR: [
+      { assigneeId: user.id },
+      { assignees: { some: { userId: user.id } } },
+    ],
+  };
 
   // Run independent dashboard queries in parallel for minimal latency
   const [
@@ -23,15 +35,17 @@ export async function GET() {
     unreadNotifications,
   ] = await Promise.all([
     prisma.task.findMany({
-      where: {
-        assigneeId: user.id,
-      },
+      where: myTaskWhere,
       include: {
         project: {
           select: { id: true, name: true, slug: true, category: true },
         },
         assignee: {
-          select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true },
+          select: TASK_ASSIGNEE_USER_SELECT,
+        },
+        assignees: {
+          include: { user: { select: TASK_ASSIGNEE_USER_SELECT } },
+          orderBy: { assignedAt: "asc" },
         },
       },
       orderBy: [{ status: "asc" }, { dueDate: "asc" }, { order: "asc" }],
@@ -39,7 +53,7 @@ export async function GET() {
     }),
     prisma.task.count({
       where: {
-        assigneeId: user.id,
+        ...myTaskWhere,
         status: { not: "TERMINEE" },
       },
     }),
@@ -88,7 +102,7 @@ export async function GET() {
   ]);
 
   // Sort so active tasks appear first, completed at bottom
-  const sortedTasks = [...myTasks].sort((a, b) => {
+  const sortedTasks = [...myTasks].map(normalizeTaskAssignees).sort((a, b) => {
     const aDone = a.status === "TERMINEE" ? 1 : 0;
     const bDone = b.status === "TERMINEE" ? 1 : 0;
     if (aDone !== bDone) return aDone - bDone;

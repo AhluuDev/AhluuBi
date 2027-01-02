@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { ensureTaskAssigneeSchema } from "./tasks";
 
 export const MAX_NEEDED_PROFILES = 20;
 export const MAX_PROFILE_LABEL_LENGTH = 60;
@@ -121,6 +122,8 @@ export async function syncMemberProfileTask(params: {
     });
   }
 
+  await ensureTaskAssigneeSchema();
+
   return prisma.task.create({
     data: {
       projectId: params.project.id,
@@ -131,6 +134,9 @@ export async function syncMemberProfileTask(params: {
       assigneeId: params.userId,
       creatorId: params.actorId,
       dueDate: params.project.dueDate ?? null,
+      assignees: {
+        create: [{ userId: params.userId }],
+      },
     },
   });
 }

@@ -10,6 +10,14 @@ import { TaskModal } from "@/components/TaskModal";
 import { getCached, setCached, useDebouncedValue } from "@/lib/clientCache";
 import { formatRelative, formatShortDate, getProjectLeadLabel, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from "@/lib/utils";
 
+interface TaskAssigneeInfo {
+  id: string;
+  fullName: string;
+  pseudo: string;
+  avatarColor: string;
+  avatarUrl: string | null;
+}
+
 interface TaskItem {
   id: string;
   title: string;
@@ -18,7 +26,42 @@ interface TaskItem {
   priority: string;
   dueDate: string | null;
   project: { id: string; name: string; category: string } | null;
-  assignee: { id: string; fullName: string; pseudo: string; avatarColor: string; avatarUrl: string | null } | null;
+  assignee: TaskAssigneeInfo | null;
+  assignees?: TaskAssigneeInfo[];
+}
+
+function getTaskAssignees(task: TaskItem): TaskAssigneeInfo[] {
+  if (task.assignees && task.assignees.length > 0) return task.assignees;
+  return task.assignee ? [task.assignee] : [];
+}
+
+function AssigneeAvatarStack({
+  assignees,
+  size = 22,
+}: {
+  assignees: TaskAssigneeInfo[];
+  size?: number;
+}) {
+  if (assignees.length === 0) return null;
+  const visible = assignees.slice(0, 4);
+  const extra = assignees.length - visible.length;
+  return (
+    <div
+      className="flex items-center -space-x-1.5"
+      title={assignees.map((a) => a.fullName).join(", ")}
+    >
+      {visible.map((a) => (
+        <span key={a.id} className="inline-flex rounded-full ring-2 ring-white">
+          <Avatar name={a.fullName} color={a.avatarColor} url={a.avatarUrl} size={size} />
+        </span>
+      ))}
+      {extra > 0 && (
+        <span className="inline-flex items-center justify-center rounded-full bg-yel border border-ink text-[10px] font-bold px-1.5 h-[22px] ring-2 ring-white">
+          +{extra}
+        </span>
+      )}
+    </div>
+  );
 }
 
 interface CommentItem {
@@ -126,7 +169,12 @@ export default function TasksPage() {
 
   async function updateTaskFields(
     taskId: string,
-    payload: { assigneeId?: string | null; priority?: string; dueDate?: string | null },
+    payload: {
+      assigneeId?: string | null;
+      assigneeIds?: string[];
+      priority?: string;
+      dueDate?: string | null;
+    },
     successMsg?: string
   ) {
     const res = await fetch(`/api/tasks/${taskId}`, {
@@ -355,14 +403,7 @@ export default function TasksPage() {
                         )}
                         <div className="flex items-center justify-between pt-1 text-xs">
                           <div className="flex items-center gap-2">
-                            {task.assignee && (
-                              <Avatar
-                                name={task.assignee.fullName}
-                                color={task.assignee.avatarColor}
-                                url={task.assignee.avatarUrl}
-                                size={22}
-                              />
-                            )}
+                            <AssigneeAvatarStack assignees={getTaskAssignees(task)} size={22} />
                             {task.priority === "HAUTE" ? (
                               <span className="text-hi font-bold inline-flex items-center gap-0.5">
                                 <Flag size={12} /> Haute
@@ -427,9 +468,7 @@ export default function TasksPage() {
                         <span className="text-mute">{TASK_PRIORITY_LABELS[t.priority]}</span>
                       )}
                     </div>
-                    {t.assignee && (
-                      <Avatar name={t.assignee.fullName} color={t.assignee.avatarColor} size={26} />
-                    )}
+                    <AssigneeAvatarStack assignees={getTaskAssignees(t)} size={26} />
                     <span className="w-[86px] text-xs text-mute text-right">
                       {done ? "faite" : formatShortDate(t.dueDate)}
                     </span>
@@ -491,69 +530,103 @@ export default function TasksPage() {
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="bg-white border border-line rounded-xl p-2.5">
-                <label htmlFor="task-detail-assignee" className="block text-mute font-semibold mb-1">
-                  Responsable
+              <div className="bg-white border border-line rounded-xl p-2.5 sm:col-span-3">
+                <label className="block text-mute font-semibold mb-1.5">
+                  Responsable(s)
                 </label>
-                {canAssignSelected ? (
-                  <select
-                    id="task-detail-assignee"
-                    value={selectedTask.assignee?.id || ""}
-                    onChange={(e) =>
-                      updateTaskFields(
-                        selectedTask.id,
-                        { assigneeId: e.target.value || null },
-                        "Responsable mis à jour !"
-                      )
-                    }
-                    className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
-                  >
-                    <option value="">Non assignée</option>
-                    {selectedTask.assignee &&
-                      !assigneeOptions.some((m) => m.id === selectedTask.assignee!.id) && (
-                        <option value={selectedTask.assignee.id}>
-                          {selectedTask.assignee.fullName}
-                        </option>
-                      )}
-                    {assigneeOptions.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.fullName}
-                      </option>
-                    ))}
-                  </select>
-                ) : selectedTask.assignee && selectedTask.assignee.id !== user?.id ? (
-                  <div>
-                    <p className="font-bold py-1">{selectedTask.assignee.fullName}</p>
-                    <p className="text-[10px] text-mute leading-snug">
-                      Seul le {getProjectLeadLabel(selectedTask.project?.category)} du projet peut réassigner.
-                    </p>
-                  </div>
-                ) : (
-                  <div>
-                    <select
-                      id="task-detail-assignee"
-                      value={selectedTask.assignee?.id || ""}
-                      onChange={(e) =>
-                        updateTaskFields(
-                          selectedTask.id,
-                          { assigneeId: e.target.value || null },
-                          "Responsable mis à jour !"
-                        )
+                {(() => {
+                  const currentAssignees = getTaskAssignees(selectedTask);
+                  const currentIds = currentAssignees.map((a) => a.id);
+                  if (canAssignSelected) {
+                    const mergedOptions = [...assigneeOptions];
+                    for (const a of currentAssignees) {
+                      if (!mergedOptions.some((o) => o.id === a.id)) {
+                        mergedOptions.push({ id: a.id, fullName: a.fullName });
                       }
-                      className="w-full font-bold bg-bg border-2 border-ink rounded-lg px-2 py-1 text-xs"
-                    >
-                      <option value="">Non assignée</option>
+                    }
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {mergedOptions.map((m) => {
+                            const selected = currentIds.includes(m.id);
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => {
+                                  const nextIds = selected
+                                    ? currentIds.filter((id) => id !== m.id)
+                                    : [...currentIds, m.id];
+                                  updateTaskFields(
+                                    selectedTask.id,
+                                    { assigneeIds: nextIds },
+                                    "Responsables mis à jour !"
+                                  );
+                                }}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border-2 text-xs font-bold transition-all ${
+                                  selected
+                                    ? "bg-yel border-ink text-ink shadow-brut-sm"
+                                    : "bg-bg border-line text-ink hover:border-ink"
+                                }`}
+                              >
+                                {selected && <Check size={11} strokeWidth={3} />}
+                                {m.fullName}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {currentIds.length === 0 && (
+                          <p className="text-[11px] text-mute">
+                            Aucun responsable assigné — cliquez sur un ou plusieurs membres ci-dessus.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  }
+                  const hasOtherAssignees = currentAssignees.some((a) => a.id !== user?.id);
+                  const isAssignedToMe = Boolean(user && currentIds.includes(user.id));
+                  if (hasOtherAssignees) {
+                    return (
+                      <div>
+                        <p className="font-bold py-1">
+                          {currentAssignees.map((a) => a.fullName).join(", ")}
+                        </p>
+                        <p className="text-[10px] text-mute leading-snug">
+                          Seul le {getProjectLeadLabel(selectedTask.project?.category)} du projet peut modifier les responsables.
+                        </p>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div>
                       {user && (
-                        <option value={user.id}>{user.fullName} (moi)</option>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTaskFields(
+                              selectedTask.id,
+                              { assigneeIds: isAssignedToMe ? [] : [user.id] },
+                              "Responsable mis à jour !"
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border-2 text-xs font-bold ${
+                            isAssignedToMe
+                              ? "bg-yel border-ink text-ink shadow-brut-sm"
+                              : "bg-bg border-line text-ink hover:border-ink"
+                          }`}
+                        >
+                          {isAssignedToMe && <Check size={11} strokeWidth={3} />}
+                          {user.fullName} (moi)
+                        </button>
                       )}
-                    </select>
-                    <p className="text-[10px] text-mute mt-1 leading-snug">
-                      Seul le {getProjectLeadLabel(selectedTask.project?.category)} peut assigner à un autre membre.
-                    </p>
-                  </div>
-                )}
+                      <p className="text-[10px] text-mute mt-1 leading-snug">
+                        Seul le {getProjectLeadLabel(selectedTask.project?.category)} peut assigner à d’autres membres.
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
-              <div className="bg-white border border-line rounded-xl p-2.5">
+              <div className="bg-white border border-line rounded-xl p-2.5 sm:col-span-2">
                 <label htmlFor="task-detail-priority" className="block text-mute font-semibold mb-1">
                   Priorité
                 </label>

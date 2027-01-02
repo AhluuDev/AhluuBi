@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { computeProjectAccess, getProjectAccess, requireUser } from "@/lib/auth";
+import {
+  ensureTaskAssigneeSchema,
+  normalizeTaskAssignees,
+  TASK_ASSIGNEE_USER_SELECT,
+} from "@/lib/tasks";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
 import {
   ensureProjectSchema,
@@ -92,7 +97,7 @@ export async function GET(
   const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
 
-  await ensureProjectSchema();
+  await Promise.all([ensureProjectSchema(), ensureTaskAssigneeSchema()]);
 
   const { id } = await context.params;
   const project = await prisma.project.findUnique({
@@ -118,7 +123,11 @@ export async function GET(
       phases: { orderBy: { order: "asc" } },
       tasks: {
         include: {
-          assignee: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+          assignee: { select: TASK_ASSIGNEE_USER_SELECT },
+          assignees: {
+            include: { user: { select: TASK_ASSIGNEE_USER_SELECT } },
+            orderBy: { assignedAt: "asc" },
+          },
         },
         orderBy: [{ order: "asc" }, { createdAt: "desc" }],
       },
@@ -227,6 +236,7 @@ export async function GET(
       })(),
       neededProfiles: parsedNeeded,
       remainingProfiles,
+      tasks: project.tasks.map(normalizeTaskAssignees),
       resources: project.resources.map((r) => ({
         ...r,
         tags: (() => {
@@ -259,7 +269,7 @@ export async function PATCH(
   const auth = await requireUser();
   if ("error" in auth) return auth.error;
 
-  await ensureProjectSchema();
+  await Promise.all([ensureProjectSchema(), ensureTaskAssigneeSchema()]);
 
   const { id } = await context.params;
   const access = await getProjectAccess(auth.user, id);

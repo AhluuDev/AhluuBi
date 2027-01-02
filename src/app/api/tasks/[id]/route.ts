@@ -3,6 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess, requireUser } from "@/lib/auth";
 import { createNotification, logActivity, safeErrorResponse } from "@/lib/services";
+import {
+  ensureTaskAssigneeSchema,
+  normalizeTaskAssignees,
+  resolveRequestedAssigneeIds,
+  TASK_ASSIGNEE_USER_SELECT,
+} from "@/lib/tasks";
 import { getProjectLeadLabel, TASK_STATUS_LABELS } from "@/lib/utils";
 
 const updateTaskSchema = z.object({
@@ -11,6 +17,7 @@ const updateTaskSchema = z.object({
   status: z.enum(["A_FAIRE", "EN_COURS", "EN_REVISION", "TERMINEE"]).optional(),
   priority: z.enum(["HAUTE", "MOYENNE", "BASSE"]).optional(),
   assigneeId: z.string().nullable().optional(),
+  assigneeIds: z.array(z.string().min(1)).max(30).optional(),
   dueDate: z.string().nullable().optional(),
   order: z.number().int().optional(),
 });
@@ -21,13 +28,18 @@ export async function GET(
 ) {
   const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
+  await ensureTaskAssigneeSchema();
   const { id } = await context.params;
 
   const task = await prisma.task.findUnique({
     where: { id },
     include: {
       project: { select: { id: true, name: true, category: true, status: true } },
-      assignee: { select: { id: true, fullName: true, pseudo: true, avatarColor: true } },
+      assignee: { select: TASK_ASSIGNEE_USER_SELECT },
+      assignees: {
+        include: { user: { select: TASK_ASSIGNEE_USER_SELECT } },
+        orderBy: { assignedAt: "asc" },
+      },
       creator: { select: { id: true, fullName: true, pseudo: true } },
     },
   });
@@ -50,7 +62,7 @@ export async function GET(
     orderBy: { createdAt: "asc" },
   });
 
-  return NextResponse.json({ task, comments, canAssign });
+  return NextResponse.json({ task: normalizeTaskAssignees(task), comments, canAssign });
 }
 
 export async function PATCH(
@@ -59,9 +71,13 @@ export async function PATCH(
 ) {
   const auth = await requireUser({ allowExternal: true });
   if ("error" in auth) return auth.error;
+  await ensureTaskAssigneeSchema();
   const { id } = await context.params;
 
-  const existing = await prisma.task.findUnique({ where: { id } });
+  const existing = await prisma.task.findUnique({
+    where: { id },
+    include: { assignees: { select: { userId: true } } },
+  });
   if (!existing) return NextResponse.json({ error: "Tâche introuvable." }, { status: 404 });
 
   if (auth.user.role === "EXTERNE" && existing.projectId !== auth.user.guestProjectId) {
@@ -86,51 +102,65 @@ export async function PATCH(
       return NextResponse.json({ error: parsed.error.issues[0]?.message }, { status: 400 });
     }
 
-    const nextAssigneeId =
-      parsed.data.assigneeId === undefined
-        ? undefined
-        : parsed.data.assigneeId?.trim() || null;
+    const existingIds = Array.from(
+      new Set([
+        ...existing.assignees.map((a) => a.userId),
+        ...(existing.assigneeId ? [existing.assigneeId] : []),
+      ])
+    );
+    const existingSet = new Set(existingIds);
 
-    const isChangingAssignee =
-      nextAssigneeId !== undefined && nextAssigneeId !== existing.assigneeId;
+    const nextAssigneeIds = resolveRequestedAssigneeIds({
+      assigneeId: parsed.data.assigneeId,
+      assigneeIds: parsed.data.assigneeIds,
+    });
 
-    if (isChangingAssignee) {
-      const involvesOtherUser =
-        (nextAssigneeId !== null && nextAssigneeId !== auth.user.id) ||
-        (existing.assigneeId !== null && existing.assigneeId !== auth.user.id);
+    let addedIds: string[] = [];
+    if (nextAssigneeIds !== undefined) {
+      const nextSet = new Set(nextAssigneeIds);
+      addedIds = nextAssigneeIds.filter((uid) => !existingSet.has(uid));
+      const removedIds = existingIds.filter((uid) => !nextSet.has(uid));
+      const changedIds = [...addedIds, ...removedIds];
 
-      if (involvesOtherUser) {
-        if (!projectAccess?.project) {
-          return NextResponse.json(
-            { error: "Vous ne pouvez pas assigner ou modifier le responsable d'une tâche pour un autre membre." },
-            { status: 403 }
-          );
+      if (changedIds.length > 0) {
+        const involvesOtherUser =
+          changedIds.some((uid) => uid !== auth.user.id) ||
+          existingIds.some((uid) => uid !== auth.user.id);
+        if (involvesOtherUser) {
+          if (!projectAccess?.project) {
+            return NextResponse.json(
+              { error: "Vous ne pouvez pas assigner ou modifier le responsable d'une tâche pour un autre membre." },
+              { status: 403 }
+            );
+          }
+          if (!projectAccess.canAssign) {
+            const leadLabel = getProjectLeadLabel(projectAccess.project.category);
+            return NextResponse.json(
+              { error: `Seul le ${leadLabel} de ce projet peut assigner une tâche à un autre membre.` },
+              { status: 403 }
+            );
+          }
         }
-        if (!projectAccess.canAssign) {
-          const leadLabel = getProjectLeadLabel(projectAccess.project.category);
-          return NextResponse.json(
-            { error: `Seul le ${leadLabel} de ce projet peut assigner une tâche à un autre membre.` },
-            { status: 403 }
-          );
-        }
-      }
 
-      if (nextAssigneeId && projectAccess?.project) {
-        const targetUser = await prisma.user.findUnique({
-          where: { id: nextAssigneeId },
-          select: { id: true, status: true },
-        });
-        if (!targetUser || targetUser.status !== "ACTIF") {
-          return NextResponse.json({ error: "Responsable introuvable ou inactif." }, { status: 400 });
-        }
-        const isProjectParticipant =
-          projectAccess.project.leadId === nextAssigneeId ||
-          projectAccess.project.members.some((m) => m.userId === nextAssigneeId);
-        if (!isProjectParticipant) {
-          return NextResponse.json(
-            { error: "Ce membre n'est pas intervenant dans ce projet." },
-            { status: 400 }
-          );
+        if (addedIds.length > 0 && projectAccess?.project) {
+          const targetUsers = await prisma.user.findMany({
+            where: { id: { in: addedIds }, status: "ACTIF" },
+            select: { id: true },
+          });
+          if (targetUsers.length !== addedIds.length) {
+            return NextResponse.json({ error: "Un responsable sélectionné est introuvable ou inactif." }, { status: 400 });
+          }
+          const participantSet = new Set([
+            projectAccess.project.leadId,
+            ...projectAccess.project.members.map((m) => m.userId),
+          ]);
+          const invalidParticipant = addedIds.find((uid) => !participantSet.has(uid));
+          if (invalidParticipant) {
+            return NextResponse.json(
+              { error: "Tous les responsables doivent être intervenants dans ce projet." },
+              { status: 400 }
+            );
+          }
         }
       }
     }
@@ -147,7 +177,17 @@ export async function PATCH(
             }
           : {}),
         ...(parsed.data.priority !== undefined ? { priority: parsed.data.priority } : {}),
-        ...(nextAssigneeId !== undefined ? { assigneeId: nextAssigneeId } : {}),
+        ...(nextAssigneeIds !== undefined
+          ? {
+              assigneeId: nextAssigneeIds[0] ?? null,
+              assignees: {
+                deleteMany: {},
+                ...(nextAssigneeIds.length > 0
+                  ? { create: nextAssigneeIds.map((userId) => ({ userId })) }
+                  : {}),
+              },
+            }
+          : {}),
         ...(parsed.data.dueDate !== undefined
           ? { dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null }
           : {}),
@@ -155,7 +195,11 @@ export async function PATCH(
       },
       include: {
         project: { select: { id: true, name: true, slug: true, category: true } },
-        assignee: { select: { id: true, fullName: true, pseudo: true, avatarColor: true, avatarUrl: true } },
+        assignee: { select: TASK_ASSIGNEE_USER_SELECT },
+        assignees: {
+          include: { user: { select: TASK_ASSIGNEE_USER_SELECT } },
+          orderBy: { assignedAt: "asc" },
+        },
       },
     });
 
@@ -170,21 +214,22 @@ export async function PATCH(
       });
     }
 
-    if (
-      nextAssigneeId &&
-      nextAssigneeId !== existing.assigneeId &&
-      nextAssigneeId !== auth.user.id
-    ) {
-      await createNotification({
-        userId: nextAssigneeId,
-        type: "TASK_ASSIGNED",
-        title: "Tâche assignée",
-        content: `${auth.user.fullName} vous a assigné : « ${updated.title} ».`,
-        linkUrl: updated.projectId ? `/projects/${updated.projectId}` : "/tasks",
-      });
+    const notifyNewIds = addedIds.filter((uid) => uid !== auth.user.id);
+    if (notifyNewIds.length > 0) {
+      await Promise.all(
+        notifyNewIds.map((uid) =>
+          createNotification({
+            userId: uid,
+            type: "TASK_ASSIGNED",
+            title: "Tâche assignée",
+            content: `${auth.user.fullName} vous a assigné : « ${updated.title} ».`,
+            linkUrl: updated.projectId ? `/projects/${updated.projectId}` : "/tasks",
+          })
+        )
+      );
     }
 
-    return NextResponse.json({ task: updated });
+    return NextResponse.json({ task: normalizeTaskAssignees(updated) });
   } catch (err) {
     const e = safeErrorResponse(err);
     return NextResponse.json({ error: e.error }, { status: e.status });
