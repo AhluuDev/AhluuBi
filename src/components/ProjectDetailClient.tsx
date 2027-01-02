@@ -308,6 +308,14 @@ export function ProjectDetailClient() {
     ) {
       invalidateCached("projects:");
     }
+    if (
+      "addMember" in payload ||
+      "removeMemberId" in payload ||
+      "updateMemberProfile" in payload
+    ) {
+      invalidateCached("tasks:");
+      invalidateCached("dashboard");
+    }
     loadProject();
   }
 

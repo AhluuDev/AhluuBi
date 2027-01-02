@@ -12,7 +12,7 @@ import {
   USER_RELATIONS_INCLUDE,
 } from "@/lib/auth";
 import { isSmtpConfigured, sendInvitationEmail } from "@/lib/mailer";
-import { ensureProjectSchema } from "@/lib/projects";
+import { ensureProjectSchema, syncMemberProfileTask } from "@/lib/projects";
 import { logActivity, safeErrorResponse } from "@/lib/services";
 import { AVATAR_COLORS, ROLE_LABELS, safeJsonParse, slugify } from "@/lib/utils";
 import { gmailSchema } from "@/lib/validation";
@@ -567,7 +567,7 @@ export async function PUT(req: NextRequest) {
       await ensureProjectSchema();
       const targetProject = await prisma.project.findUnique({
         where: { id: invite.projectId },
-        select: { id: true, status: true },
+        select: { id: true, name: true, status: true, dueDate: true },
       });
       if (!targetProject || targetProject.status === "CLOTURE") {
         return NextResponse.json(
@@ -641,6 +641,19 @@ export async function PUT(req: NextRequest) {
 
         return user;
       });
+
+      if (invite.projectProfile) {
+        await syncMemberProfileTask({
+          project: {
+            id: targetProject.id,
+            name: targetProject.name,
+            dueDate: targetProject.dueDate,
+          },
+          userId: newUser.id,
+          actorId: invite.invitedById,
+          profile: invite.projectProfile,
+        });
+      }
 
       await createSession(newUser.id, req.headers.get("user-agent"));
       return NextResponse.json(

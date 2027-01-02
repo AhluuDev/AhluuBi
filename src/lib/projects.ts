@@ -85,3 +85,52 @@ export function getUnfilledProfiles(
   );
   return neededProfiles.filter((p) => !filled.has(p.trim().toLowerCase()));
 }
+
+export const PROFILE_TASK_DESC_PREFIX = "Poste assigné sur le projet";
+
+export async function syncMemberProfileTask(params: {
+  project: { id: string; name: string; dueDate?: Date | null };
+  userId: string;
+  actorId: string;
+  profile: string | null;
+}) {
+  const existing = await prisma.task.findFirst({
+    where: {
+      projectId: params.project.id,
+      assigneeId: params.userId,
+      description: { startsWith: PROFILE_TASK_DESC_PREFIX },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, status: true },
+  });
+
+  if (!params.profile) {
+    if (existing && existing.status === "A_FAIRE") {
+      await prisma.task.delete({ where: { id: existing.id } }).catch(() => {});
+    }
+    return null;
+  }
+
+  const title = `${params.profile} — ${params.project.name}`.slice(0, 160);
+  const description = `${PROFILE_TASK_DESC_PREFIX} « ${params.project.name} » : ${params.profile}.`;
+
+  if (existing) {
+    return prisma.task.update({
+      where: { id: existing.id },
+      data: { title, description },
+    });
+  }
+
+  return prisma.task.create({
+    data: {
+      projectId: params.project.id,
+      title,
+      description,
+      status: "A_FAIRE",
+      priority: "MOYENNE",
+      assigneeId: params.userId,
+      creatorId: params.actorId,
+      dueDate: params.project.dueDate ?? null,
+    },
+  });
+}

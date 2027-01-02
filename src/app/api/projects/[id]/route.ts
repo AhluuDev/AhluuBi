@@ -7,8 +7,10 @@ import {
   ensureProjectSchema,
   getUnfilledProfiles,
   parseNeededProfiles,
+  PROFILE_TASK_DESC_PREFIX,
   resolveProjectProfile,
   sanitizeNeededProfiles,
+  syncMemberProfileTask,
 } from "@/lib/projects";
 import {
   computeProgress,
@@ -355,6 +357,18 @@ export async function PATCH(
           update: {},
         });
       }
+      if (cleanProfile) {
+        await syncMemberProfileTask({
+          project: {
+            id,
+            name: access.project.name,
+            dueDate: access.project.dueDate,
+          },
+          userId,
+          actorId: auth.user.id,
+          profile: cleanProfile,
+        });
+      }
       await createNotification({
         userId,
         type: "PROJECT_INVITE",
@@ -389,6 +403,25 @@ export async function PATCH(
         where: { projectId_userId: { projectId: id, userId } },
         data: { profile: cleanProfile },
       });
+      await syncMemberProfileTask({
+        project: {
+          id,
+          name: access.project.name,
+          dueDate: access.project.dueDate,
+        },
+        userId,
+        actorId: auth.user.id,
+        profile: cleanProfile,
+      });
+      if (cleanProfile && userId !== auth.user.id) {
+        await createNotification({
+          userId,
+          type: "TASK_ASSIGNED",
+          title: "Poste assigné sur un projet",
+          content: `${auth.user.fullName} vous a assigné le poste « ${cleanProfile} » sur « ${access.project.name} ».`,
+          linkUrl: `/tasks`,
+        });
+      }
       await logActivity({
         userId: auth.user.id,
         projectId: id,
@@ -408,6 +441,14 @@ export async function PATCH(
       }
       await prisma.projectMember.deleteMany({
         where: { projectId: id, userId: parsed.data.removeMemberId },
+      });
+      await prisma.task.deleteMany({
+        where: {
+          projectId: id,
+          assigneeId: parsed.data.removeMemberId,
+          status: "A_FAIRE",
+          description: { startsWith: PROFILE_TASK_DESC_PREFIX },
+        },
       });
       const ch = await prisma.channel.findUnique({ where: { projectId: id } });
       if (ch) {
